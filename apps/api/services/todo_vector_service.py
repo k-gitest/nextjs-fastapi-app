@@ -124,7 +124,7 @@ class TodoVectorService(BaseVectorService):
 
         Args:
             todos: Todoのリスト
-                各要素: {id, todo_title, priority, progress, user_id, created_at}
+                各要素: {todo_id, todo_title, priority, progress, user_id, created_at}
         """
         texts = [
             TodoEmbeddingService.prepare_text(
