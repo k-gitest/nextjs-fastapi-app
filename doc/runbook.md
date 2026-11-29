@@ -38,6 +38,7 @@
 29. [Dependabot Security updatesのPRへの対応](#29-dependabot-security-updatesのprへの対応)
 30. [npm workspace の依存関係更新](#30-npm-workspaceの依存関係更新)
 31. [サードパーティActionのSHA固定と更新手順](#31-サードパーティactionのsha固定と更新手順)
+32. [FastAPIの静的型チェックとLint](#32-fastapi-の静的型チェックとlint)
 
 ---
 
@@ -2669,6 +2670,33 @@ npm ls <パッケージ名> --all --omit=dev
 3. Eventsで `Live` を確認し、ログイン・主要画面を確認する
 実績: 更新された4つのパッケージのうち、`undici` は本番依存に含まれず、`@hono/node-server`、`@modelcontextprotocol/sdk`、`qs` は web のみ（`shadcn` 経由）に含まれた。worker・apiは再デプロイが不要で、webをstaging、productionの順に手動デプロイし、確認した。
 
+### Dependabot の PR を使わず、通常の手順で更新する場合
+
+次のような場合は、Dependabot の PR をマージせず、`staging` からブランチを作成して、
+通常の手順(`feature → staging → main`)で更新してよい。
+
+- CI だけでは判断できない(E2E がスキップされる、Secrets が必要なテストがある)
+- 手元での再現・検証が必要(peer 依存の解決、複数のワークスペースにまたがる更新など)
+- lockfile の更新だけで収まらず、`package.json` の変更も必要になりそう
+- 他のパッケージの更新と、同時に行う必要がある
+
+手順:
+
+1. `staging` の最新から、使い捨ての worktree またはブランチを作成して検証する
+2. 検証できた変更を、`staging` 向けの PR として出す(Squash merge)
+3. 次のリリースで変更が `main` に入ると、元の Dependabot の PR は自動で閉じられ、
+   対応する Security alert も解決済みになる
+
+注意:
+- 変更が `main` に入るまで(リリース待ちの間)、Dependabot の PR と Security alert は
+  残る。dev 依存のみで急がない場合は許容する
+- Dependabot の PR を手動で閉じても、Security alert は解決されない
+  (PR を閉じた記録が残るだけ)。alert を残したくない場合は、更新を `main` に入れて
+  解決させる
+- alert を手動で消す場合は、「Dismiss alert」を使い、理由を選択または記入する。
+  これは解決ではなく却下の扱いのため、更新の見込みがない場合に限って使う
+- 本番依存の脆弱性で急ぐ場合は、Dependabot の PR をそのまま使うことを優先する
+
 ## 30. npm workspace の依存関係更新
 
 Next.js など、npm workspace 全体に影響する依存パッケージを手動で更新する場合の確認手順。
@@ -2753,6 +2781,52 @@ Dependabot Security updates のPRとは異なり、通常の依存更新とし�
 6. Webの変更では、実際に画面を開いて基本的な表示・操作を確認する。
 
 `build_filter` の対象外となる変更では、Renderの自動デプロイは起動しない。デプロイ対象とならない場合は、既存の「Render Auto Deploy 設定について」の手順に従って判断する。
+
+### `npm install --package-lock-only` が `edgesOut` で失敗した場合
+
+特定のパッケージ(例: vitest の更新)で、次のエラーにより lockfile を生成できないことがある。
+
+```text
+npm error Cannot read properties of null (reading 'edgesOut')
+```
+
+npm 10.9.9 では、npm の依存解決(Arborist の `#loadPeerSet`)内部で発生する。
+次の方法では回避できないことを確認済み。
+
+- `--workspace` を指定した更新
+- `package.json` の範囲の引き上げ
+- `package-lock.json` を削除しての再生成
+- workspace 間の `@types/node` のバージョン統一
+
+**対応方針**
+
+1. 失敗した場合は、`package.json` と `package-lock.json` の変更を戻す。
+   途中まで書き換わった状態(`package.json` だけが変更され、lockfile が古いまま)で
+   `npm ci` を実行すると、不整合で失敗する。
+
+   ```bash
+   git checkout -- package.json apps/*/package.json package-lock.json
+   git status --short   # 空であること
+   ```
+
+2. lockfile を手で編集しない。
+3. npm 11 で生成した lockfile は、そのまま採用しない。
+   `npx --yes npm@11 install --package-lock-only` では解決は成立したが、
+   差分が広範囲になった(+1166 / -2264、更新対象と無関係なパッケージを含む)。
+   採用する場合は、差分が更新対象のパッケージに限られることを必ず確認する。
+4. 更新対象が開発依存のみで、本番依存に含まれない場合(`npm ls <pkg> --omit=dev` が空)は、
+   急がず、npm 10.9.9 で生成できる手段が見つかるまで保留を検討する。
+5. 保留する場合は、対象のパッケージ、修正版、失敗した手順を、Issue に記録する。
+
+**切り分けの出力**
+
+失敗位置は、npm のログで確認できる。
+
+```bash
+grep -n "edgesOut" -B2 -A12 ~/.npm/_logs/<該当のログ>.log | head -30
+```
+
+`#loadPeerSet` が再帰で出ていれば、peer 依存の解決で失敗している。
 
 ### 注意事項
 
@@ -2840,3 +2914,31 @@ git cat-file -t <SHA>   # commit と出ればよい
 
 - Actionのコミットを固定しても、そのActionが取得するツールのバージョンは固定されない。たとえば `astral-sh/setup-uv` の `version: 'latest'` は、`uv` 本体を固定しない。
 - 固定したSHAは、更新しない限りそのまま使われる。脆弱性の情報などでActionの更新が必要になった場合は、上の手順で手動更新する。
+
+## 32. FastAPI の静的型チェックとLint
+
+`apps/api` では、API CI（`reusable-api-test.yml`）でRuff（Lint）とPyright（型チェック）を実行します。どちらかが失敗するとAPI CIは失敗します。stagingとproductionの両方で必須です。
+
+### ローカル実行
+
+CIと同じコマンドです。
+
+    cd apps/api
+    uv run --frozen ruff check .
+    uv run --frozen pyright .
+
+ローカルのキャッシュ権限で失敗する場合は、`UV_CACHE_DIR=/tmp/uv-cache` を前置してください（CIでは不要です）。
+
+Pyrightは `pyproject.toml` の `[tool.pyright]` にある `extraPaths = [".."]` でimportを解決します。ローカルで `PYTHONPATH` を設定する必要はありません。
+
+### 設定
+
+- Ruff: `[tool.ruff.lint]` の `extend-select = ["B"]`（flake8-bugbear）を既定ルールに追加しています。
+- Pyright: `typeCheckingMode = "standard"`、`pythonVersion = "3.12"`。
+- 設定は `apps/api/pyproject.toml` にあります。
+
+### 失敗時の見方
+
+- Ruff: 出力の `ファイル:行:列 ルールID` を見ます。例えば `B904` は `raise ... from e`（または意図して原因を切るなら `from None`）が必要です。
+- Pyright: 出力の `ファイル:行:列 - error: ...` を見ます。ローカルで同じコマンドを実行すれば再現できます。
+- 個別に抑制する場合は、理由をコメントで残してください。ルールの一括無効化や `continue-on-error` の追加は、設計判断としてPRで相談します。

@@ -74,7 +74,7 @@ class BulkVectorIndexingPayload(BaseModel):
     Todo一括ベクトルインデックス処理のリクエストボディ
     """
     user_id: str
-    todos: list[dict]  # [{id, todo_title, priority, progress, created_at}]
+    todos: list[dict]  # [{todo_id, todo_title, priority, progress, created_at}]
 
 
 # ===== アナリティクス =====
@@ -128,5 +128,4 @@ class AnalyticsEventWebhookPayload(BaseModel):
 # ── エンベロープ付き型エイリアス ────────────────────────────────
 WelcomeEmailEnvelope = EventEnvelope[WelcomeEmailPayload]
 VectorIndexingEnvelope = EventEnvelope[VectorIndexingPayload]
-BulkVectorIndexingEnvelope = EventEnvelope[BulkVectorIndexingPayload]
 AnalyticsEventEnvelope = EventEnvelope[AnalyticsEventWebhookPayload]

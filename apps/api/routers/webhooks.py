@@ -3,7 +3,6 @@ from fastapi import APIRouter, Depends, BackgroundTasks
 from api.infrastructure.security import verify_qstash_signature
 from api.schemas.webhook import (
     AnalyticsEventEnvelope,
-    BulkVectorIndexingEnvelope,
     VectorIndexingEnvelope,
     WelcomeEmailEnvelope,
 )
@@ -75,29 +74,6 @@ async def handle_vector_indexing_webhook(
         correlation_id=envelope.correlation_id,
     )
     return {"status": "accepted", "message": "Vector indexing queued"}
- 
- 
-@router.post(
-    "/bulk-vector-indexing",
-    dependencies=[Depends(verify_qstash_signature)],
-    status_code=202,
-)
-async def handle_bulk_vector_indexing_webhook(
-    envelope: BulkVectorIndexingEnvelope,
-    background_tasks: BackgroundTasks,
-):
-    """
-    Todo一括ベクトルインデックス処理Webhook
- 
-    初期データ投入やリインデックス時にNext.jsから呼ばれる
-    """
-    background_tasks.add_task(
-        TodoWebhookService.handle_bulk_vector_indexing,
-        idempotency_key=envelope.idempotency_key,
-        user_id=envelope.data.user_id,
-        todos=envelope.data.todos,
-    )
-    return {"status": "accepted", "message": "Bulk vector indexing queued"}
 
 
 # ===== アナリティクス =====

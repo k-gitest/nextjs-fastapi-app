@@ -15,19 +15,6 @@ def make_vector_indexing_envelope(data: dict, idempotency_key: str = "idem-vec-1
         "data": data,
     }
 
-
-def make_bulk_vector_indexing_envelope(data: dict, idempotency_key: str = "idem-bulk-1") -> dict:
-    """BulkVectorIndexingEnvelope 形式のリクエストボディを生成するヘルパー"""
-    return {
-        "id": "evt-test-2",
-        "type": "todo.bulk_indexing",
-        "version": 1,
-        "aggregate_id": f"user:{data.get('user_id', 'user123')}",
-        "idempotency_key": idempotency_key,
-        "data": data,
-    }
-
-
 UPSERT_DATA = {
     "todo_id": "clx1234",
     "operation": "upsert",
@@ -104,46 +91,6 @@ class TestVectorIndexingWebhook:
         response = client.post(
             "/webhooks/vector-indexing",
             json=make_vector_indexing_envelope(data),
-            headers={"upstash-signature": "valid-signature"},
-        )
-        assert response.status_code == 422
-
-
-class TestBulkVectorIndexingWebhook:
-    def test_一括インデックスが202を返す(self, client, mock_qstash_receiver):
-        with patch("api.services.todo_webhook_service.TodoVectorService") as mock_cls:
-            mock_cls.return_value = MagicMock()
-            response = client.post(
-                "/webhooks/bulk-vector-indexing",
-                json=make_bulk_vector_indexing_envelope(BULK_DATA),
-                headers={"upstash-signature": "valid-signature"},
-            )
-
-        assert response.status_code == 202
-
-    def test_署名なしは401を返す(self, client):
-        response = client.post(
-            "/webhooks/bulk-vector-indexing",
-            json=make_bulk_vector_indexing_envelope(BULK_DATA),
-        )
-        assert response.status_code == 401
-
-    def test_user_idがない場合は422を返す(self, client, mock_qstash_receiver):
-        data = {**BULK_DATA}
-        del data["user_id"]
-        response = client.post(
-            "/webhooks/bulk-vector-indexing",
-            json=make_bulk_vector_indexing_envelope(data),
-            headers={"upstash-signature": "valid-signature"},
-        )
-        assert response.status_code == 422
-
-    def test_todosがない場合は422を返す(self, client, mock_qstash_receiver):
-        data = {**BULK_DATA}
-        del data["todos"]
-        response = client.post(
-            "/webhooks/bulk-vector-indexing",
-            json=make_bulk_vector_indexing_envelope(data),
             headers={"upstash-signature": "valid-signature"},
         )
         assert response.status_code == 422

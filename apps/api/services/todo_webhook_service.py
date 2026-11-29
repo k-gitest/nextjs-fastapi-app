@@ -111,7 +111,7 @@ class TodoWebhookService:
         Args:
             user_id: ユーザーID
             todos: Todoのリスト（Next.jsがpayloadに含めて送信）
-                各要素: {id, todo_title, priority, progress, created_at}
+                各要素: {todo_id, todo_title, priority, progress, created_at}
 
         Returns:
             dict: 処理結果

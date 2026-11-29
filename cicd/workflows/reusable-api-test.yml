@@ -65,6 +65,14 @@ jobs:
         with:
           working-directory: apps/api
 
+      - name: Run Ruff
+        run: uv run --frozen ruff check .
+        working-directory: apps/api
+
+      - name: Run Pyright
+        run: uv run --frozen pyright .
+        working-directory: apps/api
+
       - name: Setup Node.js
         uses: ./.github/actions/setup-node
         with:
