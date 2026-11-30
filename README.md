@@ -955,10 +955,12 @@ Error: There is a conflict between env var in .env and ../../packages/db/.env
   APP_BASE_URL=http://localhost:3000
   \```
 
-#### pyarrowのバージョン固定について
+#### pyarrow のバージョンについて
 
-pyarrow 19以降はCodespacesの一部CPU環境でSIGBUSが発生するため
-pyproject.tomlでバージョンを固定しています。
+pyarrow は 23.0.1 を使用している。19 以降で、Codespaces の一部 CPU 環境で
+SIGBUS が発生する問題があったが、23.0.1 では ローカル(Codespaces)で import と
+Arrow IPC の読み書きが成功することを確認した。
+更新する場合は、dlt パイプラインを含めて動作確認すること。
 
 ### Pythonパスの設定
 
@@ -3650,9 +3652,19 @@ Upstash Free Plan はリソース数制限があるため、
 | URL  | `https://<FASTAPI_PUBLIC_URL>/internal/cleanup/processed-events` |
 | Cron | `0 18 * * *`（JST 03:00）                                        |
 
-**dlt-pipeline エンドポイントのタイムアウト設定**
+**dlt-pipeline のSchedule**
 
-`/webhooks/dlt-pipeline` は同期処理のため、Upstashダッシュボードでendpoint timeoutを5〜10分に設定すること。デフォルト（30秒）のままだとQStashがタイムアウトと判断してretryを繰り返し、パイプラインが重複実行される。
+| 項目 | 値 |
+| :--- | :--- |
+| URL | `https://<FASTAPI_PUBLIC_URL>/webhooks/dlt-pipeline` |
+| Method | POST |
+| Cron | `0 * * * *`(毎時0分) |
+| Timeout | 10分 |
+| Retries | 3 |
+
+`/webhooks/dlt-pipeline` は同期処理(数分かかる可能性あり)のため、Timeout は 5〜10 分にすること。
+デフォルト(30秒)のままだと、QStash がタイムアウトと判断して retry を繰り返し、パイプラインが重複実行される。
+Schedule は Terraform 管理外のため、Upstash のアカウントやプロジェクトを作り直した場合は再作成が必要。
 
 ### Sentry（UIでAlert Rule設定）
 
