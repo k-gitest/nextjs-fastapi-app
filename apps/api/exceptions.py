@@ -2,10 +2,11 @@
 アプリケーション共通例外クラス
 フロントエンド ApiError と連携
 
-情報の三層管理:
+情報の4層管理:
 1. message: ユーザー向け（フロントエンド表示）
 2. data: 開発ヒント（フロントエンド表示・修正可能な情報のみ）
-3. internal_info: システム詳細（ログ・Sentryのみ、フロントエンドには返さない）
+3. safe_context: Sentry送信可能な内部情報（ホワイトリスト方式）
+4. internal_info: 完全内部情報（例外オブジェクトに保持するのみ。ログ・Sentryには生値を出力しない）
 
 FastAPIのHTTPExceptionとは独立したアプリケーション固有の例外として管理し、
 error_handlers.pyでHTTPレスポンスへ変換する。
@@ -20,8 +21,11 @@ class BaseAppError(Exception):
     情報の4層管理:
     - message:       ユーザー向け（フロントエンド表示）
     - data:          開発ヒント（フロントエンド表示・修正可能な情報のみ）
-    - safe_context:  Sentry送信可能な内部情報（token・SQL・PII等を含めないこと）
-    - internal_info: 完全内部情報（ローカルログのみ・Sentryにも送らない）
+    - safe_context:  Sentry送信可能な内部情報（token・SQL・PII等を含めないこと。
+                     コードによる検査はなく、呼び出し側の規律で守る）
+    - internal_info: 完全内部情報。例外オブジェクトに保持するのみで、ログ・Sentryには
+                     生値を出力しない（service_error ログには has_internal_info のみ記録）。
+                     外部ライブラリの例外メッセージ(str(e))が入りうるため、出力経路を増やさないこと
 
     フロントエンド ApiError との対応:
     - status_code → ApiError.status

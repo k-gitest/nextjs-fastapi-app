@@ -3322,7 +3322,14 @@ uvicorn access logのJSON化まで、全コードのstructlog化が完了して�
 | `message`       | ユーザー向けメッセージ   | フロントエンド表示 |
 | `data`          | 修正可能な開発ヒント     | フロントエンド表示 |
 | `safe_context`  | Sentry送信可能な内部情報 | Sentryのみ         |
-| `internal_info` | 完全内部情報             | ローカルログのみ   |
+| `internal_info` | 完全内部情報（例外オブジェクトに保持するのみ） | ログ・Sentryには生値を出力しない（`has_internal_info: bool` のみ） |
+
+**ログ・Sentryに残すもの／残さないもの**
+
+- 残す: 例外の型、発生箇所（frames）、`correlation_id`、route、`component` / `operation`、失敗の種類、システム内部の識別子
+- 残さない: 認証情報、ユーザーデータ、`internal_info` の生値
+- 障害調査は `component` / `operation` / スタックトレースで行い、`internal_info` の生値のログ出力には依存しない
+- 外部ライブラリの例外メッセージ（`exc_value`）は、アプリ側で内容を制御できない。機密情報が含まれる可能性は認識したうえで、調査性を優先して現状の出力を許容している。これは安全であることを意味せず、新しい外部サービス（認証情報をURLやDSNに含むもの）を追加した時、またはSentryの閲覧範囲が広がった時に再評価する
 
 ### safe_contextの使い方
 

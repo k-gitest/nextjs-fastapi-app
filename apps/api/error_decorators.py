@@ -51,14 +51,16 @@ def service_error_handler(func):
 
         except BaseAppError as exc:
             # 独自例外はログ出力して再送出
-            # NOTE: internal_info にはAPIトークン、SQLクエリ、個人情報(PII)などの秘密情報を含めないこと
+            # NOTE: internal_info は外部ライブラリの例外メッセージ(str(e))等を含みうるため、
+            # 生値はログに出力しない（ログ・Sentryの Breadcrumbs に載るため）。
+            # internal_info は例外オブジェクトに保持するのみで、ここでは有無だけを記録する。
             if hasattr(exc, "internal_info") and exc.internal_info:
                 logger.warning(
                     "service_error",
                     service="api",
                     component=class_name,
                     operation=operation,
-                    internal_info=exc.internal_info,
+                    has_internal_info=True,
                 )
             raise
 
