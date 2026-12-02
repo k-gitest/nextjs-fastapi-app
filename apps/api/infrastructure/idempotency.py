@@ -59,3 +59,36 @@ def is_new_event(idempotency_key: str, handler_name: str) -> bool:
         )
  
     return inserted
+
+def has_processed_event(idempotency_key: str, handler_name: str) -> bool:
+    with psycopg.connect(settings.DATABASE_URL) as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT 1
+                FROM processed_events
+                WHERE handler_name = %s
+                  AND idempotency_key = %s
+                LIMIT 1
+                """,
+                (handler_name, idempotency_key),
+            )
+            return cur.fetchone() is not None
+
+
+def mark_event_processed(idempotency_key: str, handler_name: str) -> None:
+    with psycopg.connect(settings.DATABASE_URL) as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                INSERT INTO processed_events (
+                    idempotency_key,
+                    handler_name,
+                    processed_at
+                )
+                VALUES (%s, %s, %s)
+                ON CONFLICT (handler_name, idempotency_key) DO NOTHING
+                """,
+                (idempotency_key, handler_name, datetime.now(timezone.utc)),
+            )
+        conn.commit()
