@@ -792,7 +792,16 @@ npx tsx scripts/requeueFailedEvent.ts --all
 
 ### FastAPI 側の冪等性チェック
 
-QStash から Webhook を受け取った FastAPI は、`processed_events` に記録済みのイベントを重複として扱い、業務処理をスキップします。重複かどうかの判定は、各サービスの先頭で `is_new_event()` を呼んで行います。
+QStash から Webhook を受け取った FastAPI では、イベントの種類に応じて冪等性チェックの方法を使い分けます。
+
+- **Vector indexing**: `is_new_event()` で処理開始前にマーカーを登録する
+- **Welcome email**: `has_processed_event()` で処理済みか確認し、メール送信成功後に `mark_event_processed()` でマーカーを登録する
+
+冪等性の判定とマーカーの登録は、ルーターではなくサービス層で行います。
+
+#### Vector indexing
+
+Vector indexing は、従来どおり `is_new_event()` を使用します。
 
 ```python
 # apps/api/infrastructure/idempotency.py（概略）
@@ -807,7 +816,6 @@ def is_new_event(idempotency_key: str, handler_name: str) -> bool:
 
 ```python
 # apps/api/routers/webhooks.py（概略）
-
 @router.post("/webhooks/vector-indexing", status_code=202)
 async def handle_vector_indexing_webhook(
     envelope: VectorIndexingEnvelope,
@@ -825,22 +833,44 @@ async def handle_vector_indexing_webhook(
 
 ```python
 # apps/api/services/todo_webhook_service.py（概略）
-
 def handle_vector_indexing(idempotency_key, payload, correlation_id=None) -> None:
     if not is_new_event(idempotency_key, "vector_indexing"):
         return  # 重複 → スキップ
     ...  # 業務処理
 ```
 
-**保証の範囲**
+#### **Welcome email**
 
-上記は、同じ `handler_name` と `idempotency_key` の組み合わせが既に記録されている場合に、後続の Webhook をスキップするための仕組みである。記録の存在は、業務処理の完了を意味しない。
+Welcome email は、メール送信の失敗を QStash に通知して再試行させるため、BackgroundTasks ではなくリクエスト内で同期的に処理します。
 
-- **コードで確認済み**: ハンドラーは、マーカーを INSERT して commit した後に業務処理を実行する。ルーターは `BackgroundTasks` で処理を登録して先に HTTP 202 を返すため、QStash はバックグラウンド処理の失敗を認識せず、再送しない。再配送された場合も、既存のマーカーによりスキップされる。したがって、マーカー記録後にバックグラウンドの業務処理が失敗した場合、この仕組みでは自動回復しない
-- **未確認**: 同じイベントの処理が同時に 2 つ走った場合に、副作用（Vector への書き込みなど）の重複を防げるか
+処理順序は次のとおりです。
+
+1. `has_processed_event()` で `processed_events` を参照し、処理済みか確認する
+2. 処理済みであれば、メール送信をスキップして正常終了する
+3. 未処理であれば、Resend にメール送信を要求する
+4. Resend への要求には、Outbox の `idempotency_key` を冪等性キーとして渡す
+5. メール送信成功後に `mark_event_processed()` で処理済みマーカーを登録する
+
+メール送信に失敗した場合は `EmailDeliveryError` を発生させ、HTTP 503 を返します。処理済みマーカーは登録しないため、QStash による再試行が可能です。
+
+メール送信成功後、処理済みマーカーの登録に失敗した場合も、リクエストはサーバーエラーになります。再試行時には同じ `idempotency_key` が使用されます。
+
+**冪等性の保証範囲**
+
+- `processed_events` のマーカーは、メール送信成功後に登録する
+- Resend の冪等性キーによる重複排除の保持期間は24時間である
+- 24時間を超えた後の再試行では、Resend による重複排除を保証できない
+- したがって、メール送信について厳密な Exactly-once は保証しない
+
+#### **保証の範囲**
+
+Webhook の種類によって、処理失敗時の挙動が異なります。
+
+- **Vector indexing**: マーカーを INSERT して commit した後に業務処理を実行する。ルーターは `BackgroundTasks` で処理を登録して先に HTTP 202 を返すため、QStash はバックグラウンド処理の失敗を認識せず、再送しない。再配送された場合も、既存のマーカーによりスキップされる。したがって、マーカー記録後にバックグラウンドの業務処理が失敗した場合、この仕組みでは自動回復しない
+- **Welcome email**: メール送信をリクエスト内で同期的に実行し、失敗時は HTTP 503 を返す。QStash による再試行が可能だが、Resend の冪等性キーによる重複排除は24時間の保持期間内に限られる
 - **対象外**: FastAPI を経由しないイベント（`image.storage_delete_requested` など）には、`processed_events` による重複排除は適用されない。B2 の DeleteObject は、存在しないキーでも成功することを実機で確認済み
 
-Analytics イベントは、ベストエフォートで収集する方針（Runbook §9）である。メール送信と Vector への書き込みの保証水準の見直しは、別の課題として扱う。
+Analytics イベントは、ベストエフォートで収集する方針（Runbook §9）である。Vector indexing の処理失敗の検知と回復方法は、別途検討する。
 
 ---
 

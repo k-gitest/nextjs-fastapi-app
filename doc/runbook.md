@@ -175,6 +175,39 @@ docker compose logs api --tail=10
 **注意**: curlで直接叩くと QStash 署名検証で `401 Missing QStash signature` が返る。
 必ず Upstash ダッシュボードの Request Builder を使うこと。
 
+### Welcome email webhook の再試行と確認
+
+Welcome email webhook は、メール送信を同期処理し、送信に失敗した場合は HTTP 503 を返して QStash の再試行を利用する。
+
+**処理の流れ**
+
+1. `has_processed_event()` で `processed_events` の記録を確認する
+2. 記録済みの場合はメールを送信せず、成功として応答する
+3. 未処理の場合は Resend でメールを送信する
+4. 送信成功後に `mark_event_processed()` で処理済みマーカーを記録する
+5. メール送信に失敗した場合は HTTP 503 を返し、マーカーは記録しない
+
+Resend の冪等性キーには Outbox の `idempotency_key` を使用する。QStash による再試行でも同じキーを使用する。
+
+**障害発生時の確認**
+
+| 状況 | 確認・対応 |
+| --- | --- |
+| メール送信失敗・HTTP 503 | FastAPI のログと Resend の送信結果を確認する。QStash の再試行状況も確認する |
+| 送信成功後、マーカー記録に失敗 | FastAPI が 5xx を返すため、QStash の再試行対象になる。同じ Resend 冪等性キーが使用されることを前提に確認する |
+| `processed_events` に記録済み | 再配送されてもメール送信はスキップされる |
+| QStash DLQ に到達 | QStash の配送履歴と Resend の送信結果を確認してから再試行を判断する |
+
+**注意事項**
+
+- Resend の冪等性キーの保持期間は 24 時間。24 時間を超えた再試行では、Resend 側の重複排除を保証できない。
+- 送信成功後にマーカー記録が失敗したケースでは、`processed_events` に記録がないまま再試行される可能性がある。
+- 24 時間を超えて DLQ から再試行する場合は、Resend の送信結果を先に確認する。送信済みか判断できない状態で、無条件に再試行しない。
+- この方式は exactly-once を保証するものではない。
+- 409 `invalid_idempotent_request`（同じ冪等性キーで異なるリクエスト内容を送信した場合）は、同じ内容のまま再試行しても成功しない。現在の実装では HTTP 503 となり、QStash の再試行を経て DLQ に入る。DLQ では初回送信時と再試行時のリクエスト内容に差異がないか、`FRONTEND_URL` などメール本文やリンクの生成に影響する設定値も含めて確認する。
+- 409 `concurrent_idempotent_requests`（同じ冪等性キーによる処理が進行中の場合）は、一時的な競合を示す。現在の実装では HTTP 503 となり、QStash の再試行対象になるが、後続の再試行で成功する可能性がある。
+- 送信成功後にマーカー記録に失敗した場合、ログに `welcome_email_sent` と `welcome_email_marker_failed` が出る。
+
 ---
 
 ## 4. failed イベントの手動 requeue

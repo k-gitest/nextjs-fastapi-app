@@ -20,33 +20,41 @@ router = APIRouter(prefix="/webhooks", tags=["webhooks"])
 @router.post(
     "/send-welcome-email",
     dependencies=[Depends(verify_qstash_signature)],
-    status_code=202,
+    status_code=200,
 )
-async def handle_welcome_email_webhook(
+def handle_welcome_email_webhook(
     envelope: WelcomeEmailEnvelope,
-    background_tasks: BackgroundTasks,
 ):
     """
     ウェルカムメール送信Webhook
 
     QStashから呼ばれる内部エンドポイント。
-    メール送信をBackgroundTasksで非同期実行し即座に202を返す。
+    メール送信をリクエスト内で同期的に実行する。失敗時は503を返し、
+    QStashの再試行を機能させる（BackgroundTasksは使わない）。
 
-    冪等性: MailService 内で idempotency_key をチェックし、
+    【async defではなくdefを使う理由】
+    Resend呼び出しとDBアクセスは同期ブロッキング処理。
+    async defで受けるとイベントループがブロックされるため、
+    defで受けてFastAPIにスレッドプールで実行させる。
+
+    冪等性: MailService 内で processed_events を確認し、
     処理済みの場合はメール送信をスキップする。
+    Resend へは idempotency_key を冪等性キーとして渡す（保持期間24時間）。
 
     Args:
-        payload: メール送信に必要な情報（email, first_name）
-        background_tasks: FastAPI標準の非同期タスクキュー
+        envelope: メール送信に必要な情報（email, first_name）を含むエンベロープ
     """
-    background_tasks.add_task(
-        MailService.send_welcome_email,
+    MailService.send_welcome_email(
         idempotency_key=envelope.idempotency_key,
         email=envelope.data.email,
         first_name=envelope.data.first_name,
         correlation_id=envelope.correlation_id,
     )
-    return {"status": "accepted", "message": "Welcome email queued"}
+
+    return {
+        "status": "success",
+        "message": "Welcome email sent",
+    }
 
 # ===== ベクトルインデックス =====
  

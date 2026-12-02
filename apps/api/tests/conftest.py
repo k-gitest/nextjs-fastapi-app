@@ -63,10 +63,9 @@ def mock_qstash_receiver():
 
 
 @pytest.fixture
-def mock_resend():
-    """Resend APIをモック"""
-    with patch("api.services.mail_service.resend") as mock:
-        mock.Emails.send.return_value = {"id": "mock-email-id"}
+def mock_send_email():
+    """メール送信関数をモック"""
+    with patch("api.services.mail_service.send_email") as mock:
         yield mock
 
 
