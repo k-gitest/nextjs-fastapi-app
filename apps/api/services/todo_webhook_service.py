@@ -60,43 +60,50 @@ class TodoWebhookService:
         if correlation_id:
             log = log.bind(correlation_id=correlation_id)
 
-        # 1. 冪等性チェック（ここが「門番」）
-        #    INSERT ON CONFLICT DO NOTHING により、
-        #    同時リクエストが2件来ても片方だけが処理される
+        # 冪等性チェック。マーカーは業務処理より先に記録される。
         if not is_new_event(idempotency_key, "vector_indexing"):
             return
 
         # correlation_idはcardinalityが高いためSentry Contextsへ格納する（tagsは使わない）
         if correlation_id:
             sentry_sdk.set_context("correlation", {"correlation_id": correlation_id})
- 
-        # 2. 以降は初回のみ実行される
-        vector_service = TodoVectorService()
 
-        if payload.operation == VectorOperation.delete:
-            vector_service.delete_todo(todo_id=payload.todo_id)
-            log.info("vector_deleted")
- 
-        elif payload.operation == VectorOperation.upsert:
-            if (
-                payload.todo_title is None
-                or payload.user_id is None
-                or payload.priority is None
-                or payload.progress is None
-            ):
-                raise ValueError(
-                    f"upsert requires todo_title, user_id, priority, progress. "
-                    f"Got: {payload.model_dump()}"
+        # マーカー記録後の失敗は再送で回復しないため、対象をログに残す。
+        # 例外メッセージやpayloadの内容はログに出さない。
+        try:
+            vector_service = TodoVectorService()
+
+            if payload.operation == VectorOperation.delete:
+                vector_service.delete_todo(todo_id=payload.todo_id)
+                log.info("vector_deleted")
+
+            elif payload.operation == VectorOperation.upsert:
+                if (
+                    payload.todo_title is None
+                    or payload.user_id is None
+                    or payload.priority is None
+                    or payload.progress is None
+                ):
+                    raise ValueError(
+                        "upsert requires todo_title, user_id, priority, progress"
+                    )
+
+                vector_service.add_todo(
+                    todo_id=payload.todo_id,
+                    todo_title=payload.todo_title,
+                    priority=payload.priority,
+                    progress=payload.progress,
+                    user_id=payload.user_id,
+                    created_at=payload.created_at or "",
                 )
-            vector_service.add_todo(
-                todo_id=payload.todo_id,
-                todo_title=payload.todo_title,
-                priority=payload.priority,
-                progress=payload.progress,
-                user_id=payload.user_id,
-                created_at=payload.created_at or "",
+                log.info("vector_upserted")
+
+        except Exception as exc:
+            log.error(
+                "vector_indexing_failed",
+                exception_type=exc.__class__.__name__,
             )
-            log.info("vector_upserted")
+            raise
 
     @staticmethod
     @service_error_handler
