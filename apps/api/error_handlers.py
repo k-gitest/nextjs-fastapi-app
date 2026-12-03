@@ -19,12 +19,27 @@ from fastapi import FastAPI, Request, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
-from .exceptions import (
-    BaseAppError,
-)
+from .exceptions import BaseAppError
 from .error_reporting import ErrorMonitor
 
 logger = structlog.get_logger(__name__)
+
+
+def _route_label(request: Request) -> str:
+    """
+    Sentryのタグ用にルートを返す。
+
+    実際のパスではなく、ルートのテンプレートを優先する。
+    テンプレートが取得できない場合は、実際のパスにフォールバックする。
+    """
+    route = request.scope.get("route")
+    template = getattr(route, "path", None)
+
+    if isinstance(template, str) and template:
+        return template
+
+    path = request.scope.get("path")
+    return path if isinstance(path, str) and path else "unknown"
 
 
 def register_exception_handlers(app: FastAPI) -> None:
@@ -74,6 +89,7 @@ def register_exception_handlers(app: FastAPI) -> None:
                     "error_category": "application",
                     "severity": "high",
                     "error_type": exc.code,
+                    "route": _route_label(request),
                 },
             )
 
@@ -153,6 +169,7 @@ def register_exception_handlers(app: FastAPI) -> None:
                 "error_category": "unexpected",
                 "severity": "critical",
                 "unhandled": "true",
+                "route": _route_label(request),
             },
             fingerprint=None,
         )

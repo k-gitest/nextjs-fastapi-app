@@ -266,9 +266,20 @@ dotenv -e apps/worker/.env -- npx prisma studio --schema=packages/db/schema.pris
 
 ---
 
-## 5. Vector インデックス全件再構築
+## 5. Vector インデックス再構築（upsert のみ）
 
-**目的**: Upstash Vector のデータが壊れた・ズレた場合に PostgreSQL から全件再構築する。
+**目的**: Upstash Vector への登録漏れや、古い内容のまま残ったベクトルを、PostgreSQL の Todo から upsert で補う。
+
+**この手順でできないこと**
+
+- **既存のベクトルは削除しない。** PostgreSQL に存在しない Todo のベクトル（削除に失敗して残ったもの）は、再構築しても残る。削除の失敗は「6-1」の手順で対応する
+- 対象の Todo が 0 件のユーザーは、スクリプトが終了コード 1 で終了するため、この手順では再構築できない
+
+**非同期で処理される**
+
+再構築は `POST /internal/rebuild-vector-index` に投入する方式で、FastAPI は HTTP 202 を先に返し、`BackgroundTasks` で処理する。
+
+スクリプトの出力の `[OK]` は、API への投入が受け付けられたことを示すだけで、再構築の完了ではない。embedding や upsert が失敗しても、スクリプト自体は成功（終了コード 0）で終了する場合がある。
 
 **前提条件**
 
@@ -293,7 +304,7 @@ docker compose exec worker npx tsx scripts/rebuildVectorIndex.ts <userId>
 
 **期待される出力**
 
-```
+```text
 [INFO] 全ユーザーのTodoを再構築します
 [INFO] 対象Todo: XX 件
 [INFO] userId=xxx の XX 件を送信中...
@@ -301,41 +312,71 @@ docker compose exec worker npx tsx scripts/rebuildVectorIndex.ts <userId>
 [INFO] 完了: 成功=1 失敗=0
 ```
 
+`[OK]` とスクリプトの終了コード 0 は、FastAPI への投入が受け付けられたことを示す。バックグラウンド処理の成功を示すものではない。
+
 **再構築後の確認**
 
-セマンティック検索でTodoが正しく返ってくるかUIから確認する。
+1. API のログで、対象の `user_id` に対する `bulk_vector_indexing_completed` が出ていることを確認する。このログは、対象ユーザーの全 Todo について、embedding 作成と Vector upsert の処理が例外なく終了したことを示す
+2. `bulk_vector_indexing_completed` が出ない場合は、Sentry と API ログで失敗を確認する。Sentry では `route` タグが `/internal/rebuild-vector-index` のイベントを確認する
+3. UI のセマンティック検索で、対象ユーザーの Todo が正しく返ってくるか確認する
+
+**注意**
+
+- `bulk_vector_indexing_completed` は処理が例外なく終了したことを示すログであり、検索結果の最終的な正しさまで単独で保証するものではない。UI での検索確認も行う
+- 再構築は upsert のみであり、削除済み Todo のベクトルは削除しない
+- 再構築の完了確認ができない場合、スクリプトの `[OK]` だけで復旧完了と判断しない
 
 ---
 
 ## 6. 障害調査フロー（correlation_id を使った追跡）
 
-「Todo が検索に反映されない」などの障害発生時の調査手順。
+「Todo が検索に反映されない」「Vector に古い内容が残っている」などの障害発生時の調査手順。
 
-**Step 1: Sentry で correlation_id を確認**
+**Step 1: Sentry で対象エラーを確認**
 
-Sentry → Issues → 該当エラー → Context → `correlation` セクションの `correlation_id` の値をコピー。
-（Sentryの検索・フィルタ機能では、今回の実機検証時点で `correlation_id` を確実に横断検索
-できなかったため、該当するSentry Issueを個別に開いてContextを確認し、値をコピーして
-以降のStepでDB・ログ側の追跡に使う）
+Sentry → Issues で、Vector の失敗イベントを確認する。
+
+通常のインデックス処理は `route` タグが `/webhooks/vector-indexing`、再構築処理は `/internal/rebuild-vector-index` のイベントを探す。
+
+Issue を開き、Context → `correlation` セクションの `correlation_id` の値をコピーする。
+
+（Sentry の検索・フィルタ機能では、今回の実機検証時点で `correlation_id` を確実に横断検索できなかったため、該当する Sentry Issue を個別に開いて Context を確認し、値をコピーして以降の Step で DB・ログ側の追跡に使う）
+
+BackgroundTask 内の失敗は、レスポンスの送信後に発生するため、`unhandled` タグ付きのイベント（例外は `RuntimeError: Caught handled exception, but response already started.`）として届く。`error_type` タグは付かない。元の例外（`VectorError` など）は、このイベントの原因（cause）として記録されるため、原因の確認は、Sentry の例外チェーンと、API のログの `vector_indexing_failed`（`todo_id`・`operation`・`correlation_id`）で行う。
 
 **Step 2: outbox_events を確認**
 
-Prisma Studio → `outbox_events` → payload の `correlation_id` で該当レコードを特定。
+Prisma Studio → `outbox_events` → payload の `correlation_id` で該当レコードを特定する。
 
+```text
+status が sent      → Worker から QStash への publish が受け付けられた
+status が failed    → last_error を確認
+status が pending   → Worker の処理待ち
+status が retrying  → Worker の再試行待ち
 ```
-status が sent → Worker → QStash 送信は成功
-status が failed → last_error を確認
-status が pending/retrying → Worker が処理中または詰まっている
-```
+
+`sent` は QStash が publish を受け付けたことを示すだけで、FastAPI への配送やバックグラウンド処理の成功を示さない。
 
 **Step 3: processed_events を確認**
 
-`outbox_events` の `idempotency_key` が `processed_events` に存在するか確認。
+`outbox_events` の `idempotency_key` と `handler_name` の組み合わせが `processed_events` に存在するか確認する。
 
-```
-存在する → FastAPI まで到達・処理済み → Vector 書き込みの問題
-存在しない → FastAPI に到達していない → QStash / FastAPI の問題
-```
+**マーカーの意味はハンドラによって異なる。**
+
+| ハンドラ | マーカーを記録するタイミング | マーカーが存在する場合 | マーカーが存在しない場合 |
+| --- | --- | --- | --- |
+| Welcome email (`welcome_email`) | メール送信の成功後 | 送信成功後に記録されたことを示す。Resend の送信結果も確認する | マーカー記録前に失敗した可能性がある。QStash の配送履歴・API ログを確認する |
+| Vector indexing (`vector_indexing`) | Vector 処理の開始前 | FastAPI がマーカーを記録したことを示す。業務処理の成功は保証しない | マーカーが記録されていない。QStash / FastAPI の配送・ログを確認する |
+| Bulk Vector indexing (`bulk_vector_indexing`) | 一括再構築処理の開始前 | 再構築処理を開始したことを示す。業務処理の成功は保証しない | マーカーが記録されていない。再構築リクエストと FastAPI のログを確認する |
+
+Vector の処理結果はログで判断する。
+
+- 成功（単体）: `vector_upserted` または `vector_deleted`
+- 失敗（単体）: `vector_indexing_failed`。`todo_id`・`operation`・`correlation_id` を確認する
+- 成功（一括再構築）: `bulk_vector_indexing_completed`
+- 一括再構築の完了ログがない場合: Sentry と API ログを確認する
+
+Vector は、失敗しても自動では再送されない。Webhook は HTTP 202 を先に返し、マーカー記録後の再配送もスキップされる。
 
 **Step 4: FastAPI ログを確認**
 
@@ -343,20 +384,52 @@ status が pending/retrying → Worker が処理中または詰まっている
 docker compose logs api --tail=50 | grep <correlation_id>
 ```
 
-**Step 5: Vector 再構築（最終手段）**
+`vector_indexing_failed` がある場合は、`todo_id` と `operation` を確認する。
 
-原因が特定できない場合は Vector 全件再構築で復旧する。
+**Step 5: 復旧**
 
-```bash
-docker compose exec worker npx tsx scripts/rebuildVectorIndex.ts <userId>
-```
+- Vector の upsert の失敗（登録漏れ・古い内容）: 「5. Vector インデックス再構築」で対象ユーザーを再構築する
+- Vector の delete の失敗（削除済み Todo のベクトルが残る）: 再構築では直らない。「6-1」の手順で対応する
+- upsert の成否が不明な場合: 対象ユーザーの再構築を実施できる。ただし、delete 失敗による孤立ベクトルの復旧にはならない
+- delete 失敗の可能性が残る場合: 再構築だけで復旧完了と判断しない
 
 **注意（Image削除Outboxイベントの場合）**
 
-`event_type = image.storage_delete_requested`の場合、本イベントはQStash/FastAPIを
-経由せずWorker内で完結するため、Step 3（processed_events確認）・Step 4
-（FastAPIログ確認）・Step 5（Vector再構築）は対象外。詳細は
-「16-1. Image削除Outboxイベントの調査」を参照。
+`event_type = image.storage_delete_requested`の場合、本イベントはQStash/FastAPIを経由せずWorker内で完結するため、Step 3（processed_events確認）・Step 4（FastAPIログ確認）・Step 5（Vector再構築）は対象外。詳細は「16-1. Image削除Outboxイベントの調査」を参照。
+
+
+## 6-1. Vector の delete 失敗時の手動復旧
+
+**症状**: Sentry で `route` タグが `/webhooks/vector-indexing` の失敗が通知され、API ログに `vector_indexing_failed`（`operation=delete`）が出ている。削除済み Todo のベクトルが Upstash Vector に残っている可能性がある。
+
+**再構築では直らない理由**
+
+再構築は upsert のみで、既存ベクトルを削除しない。そのため、PostgreSQL に存在しない Todo のベクトルは再構築後も残る（「5. Vector インデックス再構築」参照）。
+
+**手順**
+
+1. API ログの `vector_indexing_failed` から `todo_id` と `operation=delete` を確認する
+2. ログから対象を特定できない場合は、Sentry の `correlation_id` から `outbox_events` の payload を確認する（「6. 障害調査フロー」参照）
+3. Prisma Studio → `Todo` テーブルで、対象の `id` が存在しないことを確認する。存在する場合は、この手順を中止する
+4. Upstash Vector の管理画面または REST API で、ID が `todo_id` と一致するベクトルを削除する。Vector ID は Todo ID（Prisma cuid）そのもの
+5. Upstash Vector の Fetch で対象 ID が存在しないことを確認する。API エラーが発生した場合は削除済みと判断せず、Fetch で状態を確認する。対象 ID が残っている場合は原因を調査してから削除を再試行する
+6. UI のセマンティック検索でも、対象の Todo が検索結果に現れないことを確認する
+
+**してはいけないこと**
+
+- `processed_events` のマーカーを削除しない
+- `outbox_events` の status や `idempotency_key` を書き換えて再送しない
+- PostgreSQL に Todo が存在する状態で、対象ベクトルを削除しない
+
+QStash の重複排除（`outbox_events.id` を使った10分間の重複排除）や、既存イベントの再配送状態に影響する可能性がある。削除の再実行は、Upstash Vector から対象 ID を直接削除する方法を優先する。
+
+**Upstash Vector の delete の冪等性について**
+
+存在しない ID の削除は、Upstash の API 仕様上 no-op とされる。ただし、削除結果は API の応答だけで判断せず、Fetch で対象 ID が存在しないことを確認する。
+
+削除 API がエラーを返した場合は、削除済みと判断せず、Fetch で状態を確認する。対象 ID が残っている場合は、原因を調査してから同じ ID の削除を再実行する。
+
+Fetch で確認できない場合や、削除状態を判断できない場合は、復旧完了と判断せず追加調査を行う。
 
 ---
 

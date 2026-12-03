@@ -866,11 +866,14 @@ Welcome email は、メール送信の失敗を QStash に通知して再試行�
 
 Webhook の種類によって、処理失敗時の挙動が異なります。
 
-- **Vector indexing**: マーカーを INSERT して commit した後に業務処理を実行する。ルーターは `BackgroundTasks` で処理を登録して先に HTTP 202 を返すため、QStash はバックグラウンド処理の失敗を認識せず、再送しない。再配送された場合も、既存のマーカーによりスキップされる。したがって、マーカー記録後にバックグラウンドの業務処理が失敗した場合、この仕組みでは自動回復しない
+- **Vector indexing**: マーカーを INSERT して commit した後に業務処理を実行する。ルーターは `BackgroundTasks` で処理を登録して先に HTTP 202 を返すため、QStash はバックグラウンド処理の失敗を認識せず、再送しない。再配送された場合も、既存のマーカーによりスキップされる。したがって、マーカー記録後にバックグラウンドの業務処理が失敗した場合、この仕組みでは自動回復しない。代わりに、次の方針で対応する
+  - 検知: インデックス処理（`/webhooks/vector-indexing`）と再構築（`/internal/rebuild-vector-index`）の失敗を、Sentry Alert Rule で1件から通知する
+  - upsert の失敗: ユーザー単位の再構築（Runbook §5）で復旧する。再構築は非同期で、完了は `bulk_vector_indexing_completed` のログと UI のセマンティック検索で確認する
+  - delete の失敗: 再構築は既存ベクトルを削除しないため、Upstash Vector から対象 ID を手動で削除する（Runbook §6-1）。存在しない Vector ID の削除は、Upstash の API 仕様上 no-op とされる。ただし、削除結果は API の応答だけで判断せず、Fetch で対象 ID が存在しないことを確認する。API エラーが発生した場合は削除済みと判断せず、Fetch で状態を確認する。対象 ID が残っている場合は原因を調査してから再試行する
 - **Welcome email**: メール送信をリクエスト内で同期的に実行し、失敗時は HTTP 503 を返す。QStash による再試行が可能だが、Resend の冪等性キーによる重複排除は24時間の保持期間内に限られる
 - **対象外**: FastAPI を経由しないイベント（`image.storage_delete_requested` など）には、`processed_events` による重複排除は適用されない。B2 の DeleteObject は、存在しないキーでも成功することを実機で確認済み
 
-Analytics イベントは、ベストエフォートで収集する方針（Runbook §9）である。Vector indexing の処理失敗の検知と回復方法は、別途検討する。
+Analytics イベントは、ベストエフォートで収集する方針（Runbook §9）である。
 
 ---
 
@@ -3506,14 +3509,17 @@ email_domain=email.split("@")[-1] # ドメインのみ記録（個人を特定�
 
 ### Sentry Alert Rule
 
-| Severity | イベント名                 | 条件          |
-| -------- | -------------------------- | ------------- |
-| Warning  | `embedding_failed`         | 5件以上 / 5分 |
-| Warning  | `vector_upsert_failed`     | 5件以上 / 5分 |
+| Severity | イベント名 | 条件 |
+| -------- | ---------- | ---- |
+| Warning  | `embedding_failed` | 5件以上 / 5分 |
+| Warning  | `vector_upsert_failed` | 5件以上 / 5分 |
+| Warning  | `Vector indexing / rebuild failure` | `route` タグに `vector-index` を含むイベントが1件以上 / 5分 |
 | Warning  | `motherduck_insert_failed` | 5件以上 / 5分 |
-| Warning  | `dlt_pipeline_failed`      | 連続2回失敗   |
+| Warning  | `dlt_pipeline_failed` | 連続2回失敗 |
 
 通知先：Slack（staging: `#dev-alerts` / production: `#prod-alerts`）
+
+Vector の Alert Rule は `/webhooks/vector-indexing` と `/internal/rebuild-vector-index` の失敗を対象とする。BackgroundTask の例外では、`error_type` 付きイベントと `unhandled` タグ付きイベントの両方が届く可能性があるため、staging でイベント件数とタグを確認してから運用する。
 
 `unsupported_event_type`はAnalyticsEventTypeによる入力制約によりサービス層では発生しないため、監視対象外とした。
 
@@ -3785,10 +3791,14 @@ Sentry の「プロジェクトが存在すること」はインフラ（土台�
 各プロジェクトの **Alerts** > `Create Alert` > `Issue Alert` から手動で設定を行います。
 
 - **フィルター（Filter）条件の指定**:
-  アプリケーション（structlog）側から出力されるカスタムタグ `event_type` を利用して条件を指定します。
-  - 設定例： `The issue's tags.event_type equals [対象のイベント名]`
+  アプリケーション側から出力されるカスタムタグを利用して条件を指定します。
+  - `event_type` による既存ルールの設定例: `The issue's tags.event_type equals [対象のイベント名]`
+  - Vector の失敗を検知する設定例: `The issue's tags.route contains vector-index`
+  - Vector の対象ルートは `/webhooks/vector-indexing` と `/internal/rebuild-vector-index`
 - **アクション（Action）および環境ごとの差分（閾値・通知先チャンネル）**:
-  検知対象となる具体的なイベント名、環境（staging / production）ごとの具体的な閾値、および通知先 Slack チャンネル等の詳細な運用マッピングについては、**後述の「監視ポリシー」セクションを参照してください。**（運用の変更時はそちらのみを更新してください）
+  検知対象、環境（staging / production）ごとの閾値、および通知先 Slack チャンネル等の詳細は、後述の「監視ポリシー」セクションを参照してください。
+
+Alert Rule は Sentry UI で別途作成・更新する必要があります。README の更新だけでは、Sentry の設定は反映されません。
 
 ---
 
