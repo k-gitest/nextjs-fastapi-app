@@ -3513,13 +3513,17 @@ email_domain=email.split("@")[-1] # ドメインのみ記録（個人を特定�
 | -------- | ---------- | ---- |
 | Warning  | `embedding_failed` | 5件以上 / 5分 |
 | Warning  | `vector_upsert_failed` | 5件以上 / 5分 |
-| Warning  | `Vector indexing / rebuild failure` | `route` タグに `vector-index` を含むイベントが1件以上 / 5分 |
+| Warning  | `Vector indexing / rebuild failure` | `transaction` タグに `vector-index` を含み、`logger` タグが `api.error_handlers` のイベントが1件以上 / 5分 |
 | Warning  | `motherduck_insert_failed` | 5件以上 / 5分 |
 | Warning  | `dlt_pipeline_failed` | 連続2回失敗 |
 
 通知先：Slack（staging: `#dev-alerts` / production: `#prod-alerts`）
 
-Vector の Alert Rule は `/webhooks/vector-indexing` と `/internal/rebuild-vector-index` の失敗を対象とする。BackgroundTask の例外では、`error_type` 付きイベントと `unhandled` タグ付きイベントの両方が届く可能性があるため、staging でイベント件数とタグを確認してから運用する。
+Vector の Alert Rule は、`/webhooks/vector-indexing` と `/internal/rebuild-vector-index` の BackgroundTask の失敗を対象とする。BackgroundTask の失敗は、レスポンスの送信後に発生するため、原因を問わず `RuntimeError: Caught handled exception, but response already started.` として、`logger` タグが `api.error_handlers` のイベントが1件届く。このイベントを監視対象とする。
+
+同じ失敗で届く別のイベント（`vector_delete_failed` の `UpstashError`、embedding の `ClientError` など）は、`logger` タグが異なるため、この Rule の対象にならない。通知は失敗1回につき1回になる。
+
+`route`・`error_type`・`unhandled` は、Sentry のタグとしては付かない（`route` は Message の中に出るだけである）。Alert Rule の条件には、`transaction` タグと `logger` タグを使う。両方のルートで、この形のイベントが届くことを、staging で確認済み（2026-12-02）。
 
 `unsupported_event_type`はAnalyticsEventTypeによる入力制約によりサービス層では発生しないため、監視対象外とした。
 
@@ -3791,10 +3795,11 @@ Sentry の「プロジェクトが存在すること」はインフラ（土台�
 各プロジェクトの **Alerts** > `Create Alert` > `Issue Alert` から手動で設定を行います。
 
 - **フィルター（Filter）条件の指定**:
-  アプリケーション側から出力されるカスタムタグを利用して条件を指定します。
+  イベントのタグを利用して条件を指定します。
   - `event_type` による既存ルールの設定例: `The issue's tags.event_type equals [対象のイベント名]`
-  - Vector の失敗を検知する設定例: `The issue's tags.route contains vector-index`
+  - Vector の失敗を検知する設定例（2つを両方満たす）: `tags.transaction contains vector-index`、`tags.logger equals api.error_handlers`
   - Vector の対象ルートは `/webhooks/vector-indexing` と `/internal/rebuild-vector-index`
+  - Vector の設定で使う `transaction` と `logger` は、アプリケーションが付けるタグではなく、Sentry が自動で付けるタグである
 - **アクション（Action）および環境ごとの差分（閾値・通知先チャンネル）**:
   検知対象、環境（staging / production）ごとの閾値、および通知先 Slack チャンネル等の詳細は、後述の「監視ポリシー」セクションを参照してください。
 

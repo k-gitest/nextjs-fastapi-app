@@ -317,7 +317,7 @@ docker compose exec worker npx tsx scripts/rebuildVectorIndex.ts <userId>
 **再構築後の確認**
 
 1. API のログで、対象の `user_id` に対する `bulk_vector_indexing_completed` が出ていることを確認する。このログは、対象ユーザーの全 Todo について、embedding 作成と Vector upsert の処理が例外なく終了したことを示す
-2. `bulk_vector_indexing_completed` が出ない場合は、Sentry と API ログで失敗を確認する。Sentry では `route` タグが `/internal/rebuild-vector-index` のイベントを確認する
+2. `bulk_vector_indexing_completed` が出ない場合は、Sentry と API ログで失敗を確認する。Sentry では、`transaction` タグが `/internal/rebuild-vector-index` で、`logger` タグが `api.error_handlers` のイベント（`RuntimeError: Caught handled exception, but response already started.`）を確認する。元の原因は、このイベントの例外の連鎖と、同じ時刻に届く別のイベント（embedding の失敗や `vector_upsert_failed` など）で確認する
 3. UI のセマンティック検索で、対象ユーザーの Todo が正しく返ってくるか確認する
 
 **注意**
@@ -325,6 +325,7 @@ docker compose exec worker npx tsx scripts/rebuildVectorIndex.ts <userId>
 - `bulk_vector_indexing_completed` は処理が例外なく終了したことを示すログであり、検索結果の最終的な正しさまで単独で保証するものではない。UI での検索確認も行う
 - 再構築は upsert のみであり、削除済み Todo のベクトルは削除しない
 - 再構築の完了確認ができない場合、スクリプトの `[OK]` だけで復旧完了と判断しない
+- スクリプトの出力に `送信失敗: 401 ... Invalid internal token` が出た場合は、API が `INTERNAL_API_SECRET` を拒否している。この場合はバックグラウンド処理が始まらず、Sentry にもイベントは届かない。`INTERNAL_API_SECRET` を、API が使っている値に合わせる
 
 ---
 
@@ -336,13 +337,20 @@ docker compose exec worker npx tsx scripts/rebuildVectorIndex.ts <userId>
 
 Sentry → Issues で、Vector の失敗イベントを確認する。
 
-通常のインデックス処理は `route` タグが `/webhooks/vector-indexing`、再構築処理は `/internal/rebuild-vector-index` のイベントを探す。
+通常のインデックス処理は `transaction` タグが `/webhooks/vector-indexing`、再構築処理は `/internal/rebuild-vector-index` で、`logger` タグが `api.error_handlers` のイベント（`RuntimeError: Caught handled exception, but response already started.`）を探す。
 
-Issue を開き、Context → `correlation` セクションの `correlation_id` の値をコピーする。
+BackgroundTask 内の失敗は、レスポンスの送信後に発生するため、このイベントとして届く。`route`・`error_type`・`unhandled` のタグは付かない（`route` は Message の中に実際のパスとして出るだけで、タグではない）。元の例外（`VectorError` など）は、このイベントの原因（cause）として記録される。
 
-（Sentry の検索・フィルタ機能では、今回の実機検証時点で `correlation_id` を確実に横断検索できなかったため、該当する Sentry Issue を個別に開いて Context を確認し、値をコピーして以降の Step で DB・ログ側の追跡に使う）
+同じ失敗で、別のイベントが届くことがある（例: Upstash の `UpstashError`（`vector_delete_failed`）、embedding の `ClientError`）。原因の確認に使う。
 
-BackgroundTask 内の失敗は、レスポンスの送信後に発生するため、`unhandled` タグ付きのイベント（例外は `RuntimeError: Caught handled exception, but response already started.`）として届く。`error_type` タグは付かない。元の例外（`VectorError` など）は、このイベントの原因（cause）として記録されるため、原因の確認は、Sentry の例外チェーンと、API のログの `vector_indexing_failed`（`todo_id`・`operation`・`correlation_id`）で行う。
+Issue を開き、次を確認する。
+
+- 例外の連鎖（`RuntimeError` → `VectorError` → 元の例外）で、原因を確認する
+- Breadcrumbs（トレース）の `vector_indexing_failed` で、`todo_id`・`operation`・`correlation_id` を確認する。このログは通常のインデックス処理だけに出る。再構築の失敗には出ない
+
+`correlation_id` の値をコピーし、以降の Step の DB・ログ側の追跡に使う。
+
+（Sentry の検索・フィルタ機能では、今回の実機検証時点で `correlation_id` を確実に横断検索できなかったため、該当する Sentry Issue を個別に開いて値を確認する）
 
 **Step 2: outbox_events を確認**
 
@@ -374,7 +382,7 @@ Vector の処理結果はログで判断する。
 - 成功（単体）: `vector_upserted` または `vector_deleted`
 - 失敗（単体）: `vector_indexing_failed`。`todo_id`・`operation`・`correlation_id` を確認する
 - 成功（一括再構築）: `bulk_vector_indexing_completed`
-- 一括再構築の完了ログがない場合: Sentry と API ログを確認する
+- 失敗（一括再構築）: 専用の失敗ログはない。Sentry の `RuntimeError` のイベントと、同じ時刻の別イベント（embedding や upsert の失敗）で確認する
 
 Vector は、失敗しても自動では再送されない。Webhook は HTTP 202 を先に返し、マーカー記録後の再配送もスキップされる。
 
@@ -400,7 +408,7 @@ docker compose logs api --tail=50 | grep <correlation_id>
 
 ## 6-1. Vector の delete 失敗時の手動復旧
 
-**症状**: Sentry で `route` タグが `/webhooks/vector-indexing` の失敗が通知され、API ログに `vector_indexing_failed`（`operation=delete`）が出ている。削除済み Todo のベクトルが Upstash Vector に残っている可能性がある。
+**症状**: Sentry で、`transaction` タグが `/webhooks/vector-indexing` の `RuntimeError` のイベントが通知され、Breadcrumbs や API ログに `vector_indexing_failed`（`operation=delete`）が出ている。削除済み Todo のベクトルが Upstash Vector に残っている可能性がある。
 
 **再構築では直らない理由**
 
@@ -408,8 +416,8 @@ docker compose logs api --tail=50 | grep <correlation_id>
 
 **手順**
 
-1. API ログの `vector_indexing_failed` から `todo_id` と `operation=delete` を確認する
-2. ログから対象を特定できない場合は、Sentry の `correlation_id` から `outbox_events` の payload を確認する（「6. 障害調査フロー」参照）
+1. Sentry の Breadcrumbs、または API ログの `vector_indexing_failed` から、`todo_id` と `operation=delete` を確認する
+2. ログから対象を特定できない場合は、Sentry で確認した `correlation_id` から `outbox_events` の payload を確認する（「6. 障害調査フロー」参照）
 3. Prisma Studio → `Todo` テーブルで、対象の `id` が存在しないことを確認する。存在する場合は、この手順を中止する
 4. Upstash Vector の管理画面または REST API で、ID が `todo_id` と一致するベクトルを削除する。Vector ID は Todo ID（Prisma cuid）そのもの
 5. Upstash Vector の Fetch で対象 ID が存在しないことを確認する。API エラーが発生した場合は削除済みと判断せず、Fetch で状態を確認する。対象 ID が残っている場合は原因を調査してから削除を再試行する
