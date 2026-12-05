@@ -50,6 +50,12 @@ variable "region" {
   }
 }
 
+variable "create_oregon_api" {
+  description = "Whether to create the additional Oregon FastAPI service"
+  type        = bool
+  default     = false
+}
+
 # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 # DB
 # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━

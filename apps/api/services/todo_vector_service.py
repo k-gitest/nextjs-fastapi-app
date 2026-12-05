@@ -12,6 +12,8 @@ from api.error_decorators import service_error_handler
 
 logger = structlog.get_logger(__name__)
 
+# Gemini Embedding API の1リクエストあたりの最大件数
+EMBEDDING_BATCH_SIZE = 100
 
 class TodoVectorService(BaseVectorService):
     """
@@ -126,29 +128,39 @@ class TodoVectorService(BaseVectorService):
             todos: Todoのリスト
                 各要素: {todo_id, todo_title, priority, progress, user_id, created_at}
         """
-        texts = [
-            TodoEmbeddingService.prepare_text(
-                t["todo_title"], t["priority"], t["progress"]
-            )
-            for t in todos
-        ]
+        for start in range(0, len(todos), EMBEDDING_BATCH_SIZE):
+            batch_todos = todos[start : start + EMBEDDING_BATCH_SIZE]
 
-        embeddings = TodoEmbeddingService.embed_batch(texts)
+            texts = [
+                TodoEmbeddingService.prepare_text(
+                    todo["todo_title"],
+                    todo["priority"],
+                    todo["progress"],
+                )
+                for todo in batch_todos
+            ]
 
-        vectors = [
-            (
-                todo["todo_id"],
-                embedding,
-                {
-                    "title": todo["todo_title"],
-                    "user_id": todo["user_id"],
-                    "priority": todo["priority"],
-                    "progress": todo["progress"],
-                    "created_at": todo["created_at"],
-                },
-            )
-            for todo, embedding in zip(todos, embeddings, strict=True)
-        ]
+            embeddings = TodoEmbeddingService.embed_batch(texts)
 
-        self._safe_upsert(vectors, operation="batch_add")
+            vectors = [
+                (
+                    todo["todo_id"],
+                    embedding,
+                    {
+                        "title": todo["todo_title"],
+                        "user_id": todo["user_id"],
+                        "priority": todo["priority"],
+                        "progress": todo["progress"],
+                        "created_at": todo["created_at"],
+                    },
+                )
+                for todo, embedding in zip(
+                    batch_todos,
+                    embeddings,
+                    strict=True,
+                )
+            ]
+
+            self._safe_upsert(vectors, operation="batch_add")
+
         logger.info("todo_vector_batch_added", count=len(todos))

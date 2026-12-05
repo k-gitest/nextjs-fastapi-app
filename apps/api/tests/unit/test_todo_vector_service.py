@@ -36,9 +36,9 @@ def mock_embedding():
 def mock_batch_embedding():
     with patch(
         "api.services.todo_vector_service.TodoEmbeddingService.embed_batch",
-        return_value=[MOCK_EMBEDDING, MOCK_EMBEDDING],
-    ):
-        yield
+        side_effect=lambda texts: [MOCK_EMBEDDING for _ in texts],
+    ) as mock:
+        yield mock
 
 
 @pytest.fixture
@@ -166,19 +166,50 @@ class TestTodoVectorServiceSearchSimilar:
 
 
 class TestTodoVectorServiceAddTodosBatch:
-    def test_複数Todoを一括追加できる(self, vector_service, mock_batch_embedding, mock_vector_client):
-        todos = [MOCK_TODO, {**MOCK_TODO, "todo_id": "clx5678", "todo_title": "別のタスク"}]
+    def test_複数Todoを一括追加できる(
+        self, vector_service, mock_batch_embedding, mock_vector_client
+    ):
+        todos = [
+            {**MOCK_TODO, "todo_id": f"todo-{i}"}
+            for i in range(100)
+        ]
+
         vector_service.add_todos_batch(todos)
+
+        mock_batch_embedding.assert_called_once()
+        assert len(mock_batch_embedding.call_args[0][0]) == 100
 
         mock_vector_client.upsert.assert_called_once()
         vectors = mock_vector_client.upsert.call_args[0][0]
-        assert len(vectors) == 2
+        assert len(vectors) == 100
+
+    def test_100件を超えるTodoは分割して追加される(
+        self, vector_service, mock_batch_embedding, mock_vector_client
+    ):
+        todos = [
+            {**MOCK_TODO, "todo_id": f"todo-{i}"}
+            for i in range(101)
+        ]
+
+        vector_service.add_todos_batch(todos)
+
+        assert [
+            len(call.args[0])
+            for call in mock_batch_embedding.call_args_list
+        ] == [100, 1]
+
+        assert mock_vector_client.upsert.call_count == 2
+        assert [
+            len(call.args[0])
+            for call in mock_vector_client.upsert.call_args_list
+        ] == [100, 1]
 
     def test_空リストでもエラーにならない(self, vector_service, mock_vector_client):
         with patch(
             "api.services.todo_vector_service.TodoEmbeddingService.embed_batch",
             return_value=[],
-        ):
+        ) as mock_embedding:
             vector_service.add_todos_batch([])
 
-        mock_vector_client.upsert.assert_called_once()
+        mock_embedding.assert_not_called()
+        mock_vector_client.upsert.assert_not_called()
