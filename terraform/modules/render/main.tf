@@ -57,7 +57,7 @@ resource "render_web_service" "web" {
       "AUTH0_DOMAIN"          = { value = var.auth0_domain }
 
       # FastAPI内部通信（Docker内部ではなくRender間通信）
-      "BACKEND_API_URL" = { value = "https://${var.app_name}-api.onrender.com" }
+      "BACKEND_API_URL" = { value = "https://${var.app_name}-api-oregon.onrender.com" }
       "APP_BASE_URL"    = { value = "https://${var.app_name}-web.onrender.com" }
 
       # 内部認証トークン（セマンティック検索用）
@@ -153,6 +153,75 @@ resource "render_web_service" "api" {
 }
 
 # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+# FastAPI Web Service (Oregon / staging検証用)
+# ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+resource "render_web_service" "api_oregon" {
+  count = var.create_oregon_api ? 1 : 0
+
+  name   = "${var.app_name}-api-oregon"
+  plan   = "free"
+  region = "oregon"
+
+  runtime_source = {
+    docker = {
+      auto_deploy         = true
+      auto_deploy_trigger = "checksPass"
+      branch              = var.branch
+      repo_url            = var.github_repo_url
+      docker_context      = "."
+      dockerfile_path     = "apps/api/Dockerfile"
+      build_filter = {
+        paths = ["apps/api/**"]
+      }
+    }
+  }
+
+  env_vars = merge(
+    {
+      # アプリ共通の暗号化キー
+      "SECRET_KEY" = { value = var.secret_key }
+
+      # neon / DB
+      "DATABASE_URL"          = { value = var.database_url }
+      "PIPELINE_DATABASE_URL" = { value = var.database_url }
+
+      # Upstash Redis
+      "UPSTASH_REDIS_REST_URL"   = { value = var.upstash_redis_rest_url }
+      "UPSTASH_REDIS_REST_TOKEN" = { value = var.upstash_redis_rest_token }
+
+      # Upstash Vector
+      "UPSTASH_VECTOR_REST_URL"   = { value = var.upstash_vector_endpoint }
+      "UPSTASH_VECTOR_REST_TOKEN" = { value = var.upstash_vector_token }
+
+      # QStash
+      "QSTASH_CURRENT_SIGNING_KEY" = { value = var.qstash_current_signing_key }
+      "QSTASH_NEXT_SIGNING_KEY"    = { value = var.qstash_next_signing_key }
+      "QSTASH_URL"                 = { value = var.qstash_url }
+      "QSTASH_TOKEN"               = { value = var.qstash_token }
+
+      # Gemini
+      "GEMINI_API_KEY" = { value = var.gemini_api_key }
+
+      # MotherDuck
+      "MOTHERDUCK_TOKEN" = { value = var.motherduck_token }
+
+      # Resend
+      "RESEND_API_KEY" = { value = var.resend_api_key }
+
+      # 内部認証
+      "INTERNAL_API_SECRET" = { value = var.internal_api_secret }
+
+      "SENTRY_DSN" = { value = var.sentry_dsn_api }
+
+      "PYTHONUNBUFFERED" = { value = "1" }
+      "ENVIRONMENT"      = { value = var.environment }
+    },
+    { for k, v in var.api_env_vars : k => { value = v } }
+  )
+}
+
+# ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 # Node.js Worker (Web Service)
 # Render Free Plan対応 - ダミーヘルスチェックサーバー付き
 # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
@@ -190,7 +259,7 @@ resource "render_web_service" "worker" {
       "QSTASH_TOKEN"        = { value = var.qstash_token }
       "QSTASH_URL"          = { value = var.qstash_url }
       "INTERNAL_API_SECRET" = { value = var.internal_api_secret }
-      "FASTAPI_PUBLIC_URL"  = { value = "https://${var.app_name}-api.onrender.com" }
+      "FASTAPI_PUBLIC_URL"  = { value = "https://${var.app_name}-api-oregon.onrender.com" }
       "SENTRY_DSN"          = { value = var.sentry_dsn_worker }
       "NODE_ENV"            = { value = "production" }
 

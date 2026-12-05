@@ -95,6 +95,9 @@ module "render" {
   branch          = "staging"
   region          = var.render_region
 
+  # api用リージョン設定
+  create_oregon_api = true
+
   # DB
   database_url = module.neon.connection_uri
 
@@ -146,7 +149,7 @@ module "github_secrets" {
 
   # URL
   web_url = module.render.web_service_url
-  api_url = module.render.api_service_url
+  api_url = module.render.api_oregon_service_url
 
   # DB
   database_url = module.neon.connection_uri

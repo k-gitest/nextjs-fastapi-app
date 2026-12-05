@@ -18,8 +18,9 @@ locals {
   backblaze_bucket_name = "${local.project_name}-assets-${local.environment}"
   backblaze_region      = "us-west-004"
   # b2バケットのallowed origin用URL
-  render_web_url    = "https://${local.render_app_name}-web.onrender.com"
-  render_api_url    = "https://${local.render_app_name}-api.onrender.com"
+  render_web_url = "https://${local.render_app_name}-web.onrender.com"
+  # 以下2つ現状不使用（api側を許可する場合オレゴンURLへ変更する）
+  render_api_url    = "https://${local.render_app_name}-api-oregon.onrender.com"
   render_worker_url = "https://${local.render_app_name}-worker.onrender.com"
   # Renderのapp_nameはサービス名のプレフィックス
   # 実際のサービス名は {render_app_name}-web / -api / -worker になる

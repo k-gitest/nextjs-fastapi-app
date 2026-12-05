@@ -31,3 +31,13 @@ output "worker_service_name" {
   description = "Render background worker service name"
   value       = render_web_service.worker.name
 }
+
+output "api_oregon_service_id" {
+  description = "Render FastAPI Oregon service ID"
+  value       = var.create_oregon_api ? render_web_service.api_oregon[0].id : null
+}
+
+output "api_oregon_service_url" {
+  description = "FastAPI Oregon service URL"
+  value       = var.create_oregon_api ? "https://${render_web_service.api_oregon[0].name}.onrender.com" : null
+}

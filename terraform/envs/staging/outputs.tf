@@ -40,7 +40,7 @@ output "web_service_url" {
 
 output "api_service_url" {
   description = "FastAPI service URL"
-  value       = module.render.api_service_url
+  value       = module.render.api_oregon_service_url
 }
 
 output "worker_service_id" {
@@ -112,7 +112,7 @@ output "deployment_info" {
       }
       api = {
         provider = "Render"
-        url      = module.render.api_service_url
+        url      = module.render.api_oregon_service_url
       }
       worker = {
         provider = "Render (Background Worker)"
