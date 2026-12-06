@@ -39,6 +39,7 @@
 30. [npm workspace の依存関係更新](#30-npm-workspaceの依存関係更新)
 31. [サードパーティActionのSHA固定と更新手順](#31-サードパーティactionのsha固定と更新手順)
 32. [FastAPIの静的型チェックとLint](#32-fastapi-の静的型チェックとlint)
+33. [API サービスのリージョン・ホストの付け替え](#33-api-サービスのリージョンホストの付け替え)
 
 ---
 
@@ -314,18 +315,60 @@ docker compose exec worker npx tsx scripts/rebuildVectorIndex.ts <userId>
 
 `[OK]` とスクリプトの終了コード 0 は、FastAPI への投入が受け付けられたことを示す。バックグラウンド処理の成功を示すものではない。
 
+### staging / production に対して実行する場合
+ 
+- `FASTAPI_PUBLIC_URL`、`INTERNAL_API_SECRET`、`DATABASE_URL` を、同じ環境の値にする
+- 起動中の Worker は古い環境変数を持ち、対象環境の Outbox を処理する場合がある。停止してから、`run` で実行する
+ 
+```bash
+docker compose stop worker
+docker compose run --rm --no-deps worker sh -c 'echo "$FASTAPI_PUBLIC_URL"; echo "$DATABASE_URL" | sed -E "s#.*@([^/]+)/([^?]+).*#\1 \2#"'
+docker compose run --rm --no-deps worker npx tsx scripts/rebuildVectorIndex.ts
+```
+
+1. Workerを停止する。
+2. apps/worker/.env を対象環境の値にする。
+3. docker compose run --rm --no-deps worker で接続先を確認する。
+4. 再構築を実行する。
+5. .env をローカル用に戻す。
+6. Workerを再作成して起動する。
+
+- API は、embedding の対象を 100 件ずつに分けて順に処理する(Gemini の 1 リクエストの上限が 100 件のため)
+- `401 Invalid internal token` の場合は、まず URL が対象環境の API かを確認し、次に `INTERNAL_API_SECRET` を確認する
+- 終了後は `.env` をローカル用に戻し、`docker compose up -d --force-recreate worker` を実行する
+
 **再構築後の確認**
 
-1. API のログで、対象の `user_id` に対する `bulk_vector_indexing_completed` が出ていることを確認する。このログは、対象ユーザーの全 Todo について、embedding 作成と Vector upsert の処理が例外なく終了したことを示す
-2. `bulk_vector_indexing_completed` が出ない場合は、Sentry と API ログで失敗を確認する。Sentry では、`transaction` タグが `/internal/rebuild-vector-index` で、`logger` タグが `api.error_handlers` のイベント（`RuntimeError: Caught handled exception, but response already started.`）を確認する。元の原因は、このイベントの例外の連鎖と、同じ時刻に届く別のイベント（embedding の失敗や `vector_upsert_failed` など）で確認する
-3. UI のセマンティック検索で、対象ユーザーの Todo が正しく返ってくるか確認する
+再構築スクリプトの [OK] は、API がリクエストを受け付けたことを示す。FastAPI の Webhook は 202 Accepted を返した後に BackgroundTasks で処理するため、[OK] や 202 だけでは埋め込み生成・Vector への書き込み完了を確認できない
+
+FastAPI のログで、対象ユーザーについて以下を確認する。
+
+- bulk_vector_indexing_completed：対象ユーザーの再構築処理が例外なく終了したことを示す主な完了ログ
+- todo_vector_batch_added：Todo のバッチ処理が行われたことを示す補助ログ
+- vector_upsert_succeeded：Vector への upsert 成功を示す補助ログ
+
+todo_vector_batch_added と vector_upsert_succeeded は処理の進行・成功を確認する補助情報として扱い、再構築全体の完了判定は bulk_vector_indexing_completed を基準にする。その後、UI のセマンティック検索で対象ユーザーの Todo が正しく返ってくることを確認する。完了ログだけでは検索結果の正しさまでは保証しない。
+
+**完了ログが確認できない場合**
+
+Sentry と FastAPI のログを確認する。Sentry では /internal/rebuild-vector-index のトランザクションを確認し、api.error_handlers のエラー情報と例外チェーンを調べる。特に、次のエラーがある場合は、同じ時刻の埋め込み生成または Vector upsert の失敗ログも確認する。
+
+```text
+RuntimeError: Caught handled exception, but response already started.
+```
+このエラーは、Webhook が 202 Accepted を返した後のバックグラウンド処理で例外が発生した場合にも現れる。202 が返っていても、バックグラウンド処理が成功したとは限らない。
+
+スクリプトの出力に次のエラーがある場合は、INTERNAL_API_SECRET が API 側の設定値と一致しているか確認する。この場合、API がリクエストを拒否しており、バックグラウンド処理は開始されていないため、該当するバックグラウンド処理の Sentry イベントは発生しない。
+
+```text
+送信失敗: 401 ... Invalid internal token
+```
 
 **注意**
 
-- `bulk_vector_indexing_completed` は処理が例外なく終了したことを示すログであり、検索結果の最終的な正しさまで単独で保証するものではない。UI での検索確認も行う
-- 再構築は upsert のみであり、削除済み Todo のベクトルは削除しない
-- 再構築の完了確認ができない場合、スクリプトの `[OK]` だけで復旧完了と判断しない
-- スクリプトの出力に `送信失敗: 401 ... Invalid internal token` が出た場合は、API が `INTERNAL_API_SECRET` を拒否している。この場合はバックグラウンド処理が始まらず、Sentry にもイベントは届かない。`INTERNAL_API_SECRET` を、API が使っている値に合わせる
+- Gemini Embedding API の BatchEmbedContentsRequest は、1リクエストあたり最大100件。再構築対象が100件を超える場合は、アプリケーション側で100件以下に分割して処理する必要がある。
+- 再構築処理が途中で失敗した場合、同じリクエストをそのまま再送しても再処理されるとは限らない。FastAPI は処理開始前に processed_events の冪等性マーカーを記録するため、失敗後の同一イベントキーによる再送がスキップされる可能性がある。再実行前に、再構築スクリプトが新しい冪等性キーを生成するか確認すること。
+- この再構築は既存ベクトルの upsert を行うものであり、PostgreSQL 側ですでに削除された Todo に対応する Vector のレコード削除は行わない。
 
 ---
 
@@ -3056,3 +3099,77 @@ Pyrightは `pyproject.toml` の `[tool.pyright]` にある `extraPaths = [".."]`
 - Ruff: 出力の `ファイル:行:列 ルールID` を見ます。例えば `B904` は `raise ... from e`（または意図して原因を切るなら `from None`）が必要です。
 - Pyright: 出力の `ファイル:行:列 - error: ...` を見ます。ローカルで同じコマンドを実行すれば再現できます。
 - 個別に抑制する場合は、理由をコメントで残してください。ルールの一括無効化や `continue-on-error` の追加は、設計判断としてPRで相談します。
+
+## 33. API サービスのリージョン・ホストの付け替え
+ 
+API の URL が変わる作業(リージョン変更、ホスト変更)の手順。staging で完了してから production を行う。
+ 
+### 33.1 API の URL を参照する箇所
+ 
+| 参照箇所 | 設定名 | 管理場所 |
+|---|---|---|
+| Web(検索の同期呼び出し) | `BACKEND_API_URL` | Terraform |
+| Worker(QStash の宛先) | `FASTAPI_PUBLIC_URL` | Terraform |
+| Smoke Test | GitHub の Environment 変数 `API_URL` | Terraform(github module) |
+| Render APIサービス自体 | リージョン・サービス定義 | Terraform（Render module） |
+| QStash Schedule: クリーンアップ | `/internal/cleanup/processed-events` の URL | Upstash の画面(手動) |
+| QStash Schedule: dlt パイプライン | `/webhooks/dlt-pipeline` の URL | Upstash の画面(手動) |
+| 再構築スクリプトの実行環境 | `FASTAPI_PUBLIC_URL` | 実行者の `.env` |
+ 
+一覧以外の参照がないか、毎回検索する。
+ 
+```bash
+grep -rnE 'api_url|API_URL|FASTAPI_PUBLIC_URL|BACKEND_API_URL|onrender\.com' \
+  . \
+  --exclude-dir=.git \
+  --exclude-dir=node_modules \
+  --exclude-dir=.next \
+  --exclude-dir=.terraform \
+  --exclude-dir=.venv \
+  --exclude-dir=dist \
+  --exclude-dir=build
+```
+ 
+### 33.2 手順
+ 
+1. 旧サービスを残したまま、新しい API サービスを Terraform で作成する(環境変数は旧サービスと同じにする)
+2. 新しいサービスが Live になったことを確認する
+3. Outbox の滞留と、QStash の再試行中のメッセージ・DLQ を確認する
+4. Terraform の参照先(Web、Worker、`API_URL`)を新しい URL に変更し、plan を確認して apply する(「25. Terraform の plan / apply」参照。Free プランの更新の制限は README を参照)
+5. QStash Schedule の 2 件の URL を変更する(timeout などの設定が変わっていないことも確認する)
+6. 33.3 の確認を行う
+7. 影響期間がある場合は、Vector を再構築する(「5. Vector インデックス全件再構築」)
+8. 旧 URL 宛てのメッセージが残っていないことを確認してから、旧サービスを削除する。残す場合は理由を記録する
+ 
+検証のために Render の画面で環境変数を直接変更した場合は、Terraform の設定と食い違う。次の apply で戻らないように、Terraform 側も変更する。
+ 
+### 33.3 確認
+ 
+- Todo を作成・更新し、API のログで embedding と Vector への登録が成功している
+- 検索に反映される
+- Worker から送ったメッセージが、新しい API に届いている
+- Smoke Test が成功する
+ 
+`/health/ready` の成功だけでは、embedding や Vector の動作は確認できない。
+ 
+### 33.4 滞留メッセージ
+
+切り替え前にQStashへpublishされ、未配送または再試行中のメッセージは、
+旧URLを宛先として保持している。
+
+そのため、切り替え後も旧サービスへ配送される可能性がある。
+旧サービスの削除前に、QStashの配送履歴・再試行状況・DLQを確認する。
+
+Vector indexing のWebhookはHTTP 202を返した後にBackgroundTasksで処理する。
+そのため、バックグラウンド処理の失敗はQStashの再送対象にならない。
+この期間の登録漏れは、Vector全件再構築で補う。
+ 
+### 33.5 ロールバック
+ 
+旧サービスを削除する前に限る。
+ 
+1. Terraform の参照先を旧 URL に戻して apply する
+2. QStash Schedule の URL を戻す
+3. 33.3 の確認と、滞留・DLQ の確認を行う
+ 
+旧サービスがリージョンの制限で失敗していた場合、戻すと同じ失敗が再発する。
