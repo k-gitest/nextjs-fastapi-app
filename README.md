@@ -1263,6 +1263,28 @@ INTERNAL_API_SECRET=xxxxxxxxxxxxxxxx
 
 QStash 経由の Webhook エンドポイントには QStash 署名検証を使用し、このトークンは使用しない。
 
+### ADR: API サービスのリージョン
+ 
+**背景**: API を Singapore リージョンで稼働していたとき、Gemini の embedding が次のエラーで失敗した。
+ 
+```text
+400 FAILED_PRECONDITION. User location is not supported for the API use.
+```
+ 
+Todo の作成・表示は動くが、作成・更新した Todo が Vector に登録されず、検索に反映されなかった。
+ 
+**判断**: 送信元 IP による利用地域の判定が原因と推定した(確定はしていない)。API サービスは Oregon リージョンに置く。staging では、Oregon への移行後に embedding、Vector への登録、検索が成功することを確認した。production では、切り替え後にセマンティック検索と Vector 関連エンドポイントの動作を確認した。
+ 
+**制約**: Render は既存サービスのリージョンを変更できないため、新しいサービスを作成して接続先を切り替える。URL が変わる。
+ 
+**対象外**: Web・Worker のリージョン(Gemini を呼ぶのは API のみ)。embedding のモデル・提供元の変更(モデルを変えると、全件の再構築が必要になる)。
+ 
+**今後の変更**: リージョンを変える場合は、切り替える前に、新しいサービスで embedding の成功まで確認する。手順は `doc/runbook.md`「33. API サービスのリージョン・ホストの付け替え」を参照。
+ 
+### A-2. 「terraform apply後の手動作業」の QStash の末尾に追加
+ 
+API の URL を変更した場合は、上の 2 つの Schedule の URL も変更する(`doc/runbook.md`「33. API サービスのリージョン・ホストの付け替え」参照)。
+
 ---
 
 ## 画像添付（Image Attachment）
