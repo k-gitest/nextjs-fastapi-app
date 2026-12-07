@@ -282,6 +282,10 @@ dotenv -e apps/worker/.env -- npx prisma studio --schema=packages/db/schema.pris
 
 スクリプトの出力の `[OK]` は、API への投入が受け付けられたことを示すだけで、再構築の完了ではない。embedding や upsert が失敗しても、スクリプト自体は成功（終了コード 0）で終了する場合がある。
 
+- 再構築スクリプトは、Todo を90件ずつに分け、70秒の間隔を空けて送る。Gemini のレート制限を避けるための暫定的な運用値で、429が起きないことは保証しない。
+- 完了は、送信した回数分の bulk_vector_indexing_completed が出て、todo_count の合計が対象件数と一致することで確認する。
+- embedding_batch_failed、vector_upsert_failed、unhandled_exception が出た場合は、1分以上空けて、userId を指定して再実行する。
+
 **前提条件**
 
 `apps/worker/.env` に以下が設定されていること。

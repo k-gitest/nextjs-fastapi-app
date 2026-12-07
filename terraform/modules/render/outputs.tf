@@ -12,16 +12,6 @@ output "web_service_url" {
   value       = "https://${render_web_service.web.name}.onrender.com"
 }
 
-output "api_service_id" {
-  description = "Render FastAPI service ID"
-  value       = render_web_service.api.id
-}
-
-output "api_service_url" {
-  description = "FastAPI service URL"
-  value       = "https://${render_web_service.api.name}.onrender.com"
-}
-
 output "worker_service_id" {
   description = "Render background worker service ID"
   value       = render_web_service.worker.id

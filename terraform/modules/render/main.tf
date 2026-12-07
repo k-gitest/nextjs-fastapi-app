@@ -83,77 +83,7 @@ resource "render_web_service" "web" {
 }
 
 # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-# FastAPI Web Service
-# ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-
-resource "render_web_service" "api" {
-  name   = "${var.app_name}-api"
-  plan   = "free"
-  region = var.region
-
-  runtime_source = {
-    docker = {
-      auto_deploy         = true
-      auto_deploy_trigger = "checksPass"
-      branch              = var.branch
-      repo_url            = var.github_repo_url
-      docker_context      = "."
-      dockerfile_path     = "apps/api/Dockerfile"
-      build_filter = {
-        paths = ["apps/api/**"]
-        # ignored_paths = []
-      }
-    }
-  }
-
-  env_vars = merge(
-    {
-      # アプリ共通の暗号化キー
-      "SECRET_KEY" = { value = var.secret_key }
-
-      # neon / DB
-      "DATABASE_URL" = { value = var.database_url }
-
-      # DB (config.pyの期待する変数名にマッピング)
-      "PIPELINE_DATABASE_URL" = { value = var.database_url }
-
-      # Upstash Redis（レートリミット用）
-      "UPSTASH_REDIS_REST_URL"   = { value = var.upstash_redis_rest_url }
-      "UPSTASH_REDIS_REST_TOKEN" = { value = var.upstash_redis_rest_token }
-
-      # Upstash Vector（セマンティック検索用）
-      "UPSTASH_VECTOR_REST_URL"   = { value = var.upstash_vector_endpoint }
-      "UPSTASH_VECTOR_REST_TOKEN" = { value = var.upstash_vector_token }
-
-      # QStash 署名検証（Webhook受信用）
-      "QSTASH_CURRENT_SIGNING_KEY" = { value = var.qstash_current_signing_key }
-      "QSTASH_NEXT_SIGNING_KEY"    = { value = var.qstash_next_signing_key }
-      "QSTASH_URL"                 = { value = var.qstash_url }
-      "QSTASH_TOKEN"               = { value = var.qstash_token }
-
-      # Gemini（埋め込み生成用）
-      "GEMINI_API_KEY" = { value = var.gemini_api_key }
-
-      # MotherDuck（分析DB）
-      "MOTHERDUCK_TOKEN" = { value = var.motherduck_token }
-
-      # Resend
-      "RESEND_API_KEY" = { value = var.resend_api_key }
-
-      # 内部認証トークン（セマンティック検索用）
-      "INTERNAL_API_SECRET" = { value = var.internal_api_secret }
-
-      "SENTRY_DSN" = { value = var.sentry_dsn_api }
-
-      "PYTHONUNBUFFERED" = { value = "1" }
-      "ENVIRONMENT"      = { value = var.environment }
-    },
-    { for k, v in var.api_env_vars : k => { value = v } }
-  )
-}
-
-# ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-# FastAPI Web Service (Oregon / staging検証用)
+# FastAPI Web Service (Oregon用)
 # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
 resource "render_web_service" "api_oregon" {
