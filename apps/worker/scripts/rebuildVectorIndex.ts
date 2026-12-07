@@ -1,9 +1,15 @@
-import { PrismaClient } from "@repo/db";
-
-const prisma = new PrismaClient();
+import { prisma } from "../src/db";
 
 const FASTAPI_URL = process.env.FASTAPI_PUBLIC_URL;
 const INTERNAL_TOKEN = process.env.INTERNAL_API_SECRET;
+
+// Gemini のレート制限による 429 を避けるため、1回に送る Todo を暫定的に90件に制限し、
+// 送信の間隔を空ける。429 が起きないことを保証するものではない。
+const CHUNK_SIZE = 90;
+const REQUEST_INTERVAL_MS = 70_000;
+
+const sleep = (ms: number) =>
+  new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 async function main() {
   if (!FASTAPI_URL || !INTERNAL_TOKEN) {
@@ -55,17 +61,34 @@ async function main() {
     {}
   );
 
+  // ユーザーごとのTodoを、さらに CHUNK_SIZE 件ずつに分ける
+  const requests = Object.entries(grouped).flatMap(([uid, userTodos]) =>
+    Array.from(
+      { length: Math.ceil(userTodos.length / CHUNK_SIZE) },
+      (_, i) => ({
+        uid,
+        chunk: userTodos.slice(i * CHUNK_SIZE, (i + 1) * CHUNK_SIZE),
+      })
+    )
+  );
+
   let successCount = 0;
   let errorCount = 0;
 
-  for (const [uid, userTodos] of Object.entries(grouped)) {
+  for (const [index, { uid, chunk }] of requests.entries()) {
+    // API は受付後に非同期で処理するため、次の送信まで間隔を空ける
+    if (index > 0) {
+      console.log(`[INFO] ${REQUEST_INTERVAL_MS / 1000} 秒待機します`);
+      await sleep(REQUEST_INTERVAL_MS);
+    }
+
     console.log(
-      `[INFO] userId=${uid} の ${userTodos.length} 件を送信中...`
+      `[INFO] (${index + 1}/${requests.length}) userId=${uid} の ${chunk.length} 件を送信中...`
     );
 
     const payload = {
       user_id: uid,
-      todos: userTodos.map((t) => ({
+      todos: chunk.map((t) => ({
         todo_id: t.id,
         todo_title: t.todo_title,
         priority: t.priority,
@@ -95,7 +118,7 @@ async function main() {
         );
         errorCount++;
       } else {
-        console.log(`[OK]  userId=${uid} 送信成功`);
+        console.log(`[OK]  userId=${uid} 受付`);
         successCount++;
       }
     } catch (e) {
@@ -107,7 +130,7 @@ async function main() {
   }
 
   console.log(
-    `[INFO] 完了: 成功=${successCount} 失敗=${errorCount}`
+    `[INFO] 送信完了: 受付=${successCount} 失敗=${errorCount}(処理結果は API のログで確認)`
   );
 
   if (errorCount > 0) {
