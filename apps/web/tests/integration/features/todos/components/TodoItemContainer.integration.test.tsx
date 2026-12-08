@@ -6,7 +6,7 @@ import { useUpdateTodo } from "@/features/todos/hooks/useUpdateTodo";
 import { useDeleteTodo } from "@/features/todos/hooks/useDeleteTodo";
 import { useUIStore } from "@/hooks/useExclusiveModal";
 import type { TodoWithImageSummaries } from "@/features/todos/types";
-import type { SimilarTodoItem } from "@/features/todos/hooks/useTodoSearch";
+import type { SimilarTodoItem } from "@/features/todos/types";
 
 vi.mock("@/features/todos/hooks/useUpdateTodo");
 vi.mock("@/features/todos/hooks/useDeleteTodo");

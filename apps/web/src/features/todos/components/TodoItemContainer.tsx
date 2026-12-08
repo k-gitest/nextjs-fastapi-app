@@ -2,9 +2,8 @@ import { useCallback } from 'react';
 import { useExclusiveModal, useUIStore } from '@/hooks/useExclusiveModal';
 import { useUpdateTodo } from '../hooks/useUpdateTodo';
 import { useDeleteTodo } from '../hooks/useDeleteTodo';
-import type { TodoListFilters, TodoWithImageSummaries } from '../types';
+import type { TodoListFilters, TodoWithImageSummaries, SimilarTodoItem } from '../types';
 import { DEFAULT_TODO_FILTERS } from '../types';
-import type { SimilarTodoItem } from '../hooks/useTodoSearch';
 import { TodoEditModalContainer } from './TodoEditModalContainer';
 import { TodoItem } from './TodoItem';
 

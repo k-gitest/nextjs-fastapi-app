@@ -292,6 +292,29 @@ export const todoService = {
       { range: "81-100%", count: todos.filter((t) => t.progress > 80).length },
     ];
   },
+
+  // 指定したIDのうち、userIdが所有していて実際にDBに存在するTodoのIDだけを返す。
+  //
+  // セマンティック検索の結果（Upstash Vector由来）には、Todo削除からVectorの削除が
+  // 完了するまでの間や、Vector削除の失敗で残った孤立ベクトルに由来する、DBに
+  // 存在しないTodoのIDが含まれうる。検索結果の整合性を保つため、Route Handlerが
+  // この結果で検索結果を絞り込む。
+  //
+  // 画像のjoinなどは不要なため、IDだけを取得する。空配列ではDBにアクセスしない。
+  // userIdも条件に含めるため、他ユーザーのTodoのIDは含まれない。
+  // REST経路でのみ使用する（services/index.tsの切り替え対象外）。
+  getExistingTodoIds: async (userId: string, ids: string[]): Promise<Set<string>> => {
+    if (ids.length === 0) {
+      return new Set();
+    }
+
+    const rows = await prisma.todo.findMany({
+      where: { userId, id: { in: ids } },
+      select: { id: true },
+    });
+
+    return new Set(rows.map((row) => row.id));
+  },
 };
 
 export type TodoStatsResponse = Awaited<ReturnType<typeof todoService.getTodoStats>>;
