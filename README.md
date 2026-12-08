@@ -1240,10 +1240,25 @@ FastAPI /search/similar-todos
   ↓ Gemini API（クエリをベクトル化）
   ↓ Upstash Vector（類似ベクトル検索）
   ↓ 結果を返す
+Next.js /api/todos/search（Route Handler）
+  ↓ レスポンスを検証し、PostgreSQL と照合して、ログインユーザーが所有する実在の Todo だけを残す
 TodoList が検索結果を類似度スコア順で表示
 ```
 
 QStash を使わない理由は、検索は即座に結果が必要な同期処理であるため。
+
+### 検索結果の整合性
+
+Upstash Vector は、Outbox・Worker・QStash を経由した非同期の同期先であるため、
+Todo の削除から Vector の削除が完了するまでの間や、Vector の削除に失敗して残った
+孤立ベクトルが、検索結果に含まれることがある。そのため、Route Handler が検索結果の
+ID を PostgreSQL と照合し、存在しない Todo を除外する。FastAPI は DB を持たない
+設計のため、照合は Next.js 側で行う。
+
+- 照合に失敗した場合は、未照合の結果を返さず 500 を返す
+- FastAPI のレスポンスが契約外（JSON として読めない・スキーマ不一致・件数が要求した `top_k` を超える）の場合は 502 を返す
+- 除外は正常時にも起こるため、ログや Sentry には出さない
+- この照合は、孤立ベクトルを削除するものではない。孤立ベクトルは、検索結果の上位件数の枠を使い、表示件数が減ることがある
 
 ### UI の動作
 

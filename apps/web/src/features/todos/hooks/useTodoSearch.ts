@@ -1,20 +1,7 @@
 "use client";
 
 import { useQuery, keepPreviousData } from "@tanstack/react-query";
-
-export interface SimilarTodoItem {
-  id: string;
-  score: number;
-  title: string;
-  priority?: string;
-  progress?: number;
-}
-
-export interface SimilarTodosResponse {
-  results: SimilarTodoItem[];
-  count: number;
-  query: string;
-}
+import type { SimilarTodosResponse } from "../types";
 
 const fetchSimilarTodos = async (
   query: string,

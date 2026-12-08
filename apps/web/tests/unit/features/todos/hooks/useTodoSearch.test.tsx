@@ -4,7 +4,7 @@ import { http, HttpResponse } from "msw";
 import { server } from "@tests/mocks/server";
 import { useTodoSearch } from "@/features/todos/hooks/useTodoSearch";
 import { queryClientWrapper } from "@tests/test-utils/vitest-util";
-import type { SimilarTodosResponse } from "@/features/todos/hooks/useTodoSearch";
+import type { SimilarTodosResponse } from "@/features/todos/types";
 
 const mockSearchResponse: SimilarTodosResponse = {
   results: [

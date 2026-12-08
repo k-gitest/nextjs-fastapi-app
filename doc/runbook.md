@@ -468,7 +468,7 @@ docker compose logs api --tail=50 | grep <correlation_id>
 3. Prisma Studio → `Todo` テーブルで、対象の `id` が存在しないことを確認する。存在する場合は、この手順を中止する
 4. Upstash Vector の管理画面または REST API で、ID が `todo_id` と一致するベクトルを削除する。Vector ID は Todo ID（Prisma cuid）そのもの
 5. Upstash Vector の Fetch で対象 ID が存在しないことを確認する。API エラーが発生した場合は削除済みと判断せず、Fetch で状態を確認する。対象 ID が残っている場合は原因を調査してから削除を再試行する
-6. UI のセマンティック検索でも、対象の Todo が検索結果に現れないことを確認する
+6. UIのセマンティック検索は、検索結果をPostgreSQLと照合して削除済みのTodoを除外するため、孤立ベクトルが残っていても対象のTodoは現れない。削除の確認には使わず、手順5のFetchで対象IDが存在しないことを確認する
 
 **してはいけないこと**
 

@@ -543,4 +543,45 @@ describe("todoService", () => {
       ]);
     });
   });
+
+  // ── getExistingTodoIds ──────────────────────────────────────────────────────
+
+  describe("getExistingTodoIds", () => {
+    it("userIdとIDの両方を条件に、IDだけを取得すること", async () => {
+      vi.mocked(prisma.todo.findMany).mockResolvedValue([] as unknown as never);
+
+      await todoService.getExistingTodoIds(userId, ["a", "b"]);
+
+      expect(prisma.todo.findMany).toHaveBeenCalledWith({
+        where: { userId, id: { in: ["a", "b"] } },
+        select: { id: true },
+      });
+    });
+
+    it("空配列の場合はDBにアクセスせず、空のSetを返すこと", async () => {
+      const result = await todoService.getExistingTodoIds(userId, []);
+
+      expect(prisma.todo.findMany).not.toHaveBeenCalled();
+      expect(result).toBeInstanceOf(Set);
+      expect(result.size).toBe(0);
+    });
+
+    it("DBが返したIDだけをSetで返すこと（DBに存在しないIDは含まれない）", async () => {
+      vi.mocked(prisma.todo.findMany).mockResolvedValue([
+        { id: "a" },
+        { id: "c" },
+      ] as unknown as never);
+
+      const result = await todoService.getExistingTodoIds(userId, ["a", "b", "c"]);
+
+      expect(result).toEqual(new Set(["a", "c"]));
+      expect(result.has("b")).toBe(false);
+    });
+
+    it("DBアクセスが失敗した場合は、そのエラーをそのままthrowすること", async () => {
+      vi.mocked(prisma.todo.findMany).mockRejectedValueOnce(new Error("db error"));
+
+      await expect(todoService.getExistingTodoIds(userId, ["a"])).rejects.toThrow("db error");
+    });
+  });
 });

@@ -133,3 +133,14 @@ export const DEFAULT_TODO_FILTERS: TodoListFilters = {
   sortOrder: "desc",
   completedOnly: false,
 };
+
+/**
+ * セマンティック検索結果の型。
+ *
+ * 型の定義元は schemas/index.ts のZodスキーマ（FastAPIレスポンスの検証と
+ * 同一のスキーマから z.infer で導出）。型とスキーマを別々に定義すると
+ * 二重管理になるため、ここでは再エクスポートのみ行う。
+ * types → schemas の依存方向になるが、schemas/index.ts は types を
+ * 参照しておらず、循環は発生しない。
+ */
+export type { SimilarTodoItem, SimilarTodosResponse } from "../schemas";
