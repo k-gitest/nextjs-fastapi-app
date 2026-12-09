@@ -107,10 +107,20 @@ export const todoQueryResolvers = {
   ) => {
     requireAuthForQuery(context);
 
-    const res = await fetch(
-      `/api/todos/search?q=${encodeURIComponent(input.query)}&top_k=${input.topK ?? 5}&min_score=${input.minScore ?? 0.5}`,
-      { headers: { cookie: context.cookieHeader ?? "" } },
-    );
+    const appBaseUrl = process.env.APP_BASE_URL;
+
+    if (!appBaseUrl) {
+      throw new Error("APP_BASE_URL is not configured");
+    }
+
+    const url = new URL("/api/todos/search", appBaseUrl);
+    url.searchParams.set("q", input.query);
+    url.searchParams.set("top_k", String(input.topK ?? 5));
+    url.searchParams.set("min_score", String(input.minScore ?? 0.5));
+
+    const res = await fetch(url, {
+      headers: { cookie: context.cookieHeader ?? "" },
+    });
 
     if (!res.ok) return [];
     const data = await res.json();

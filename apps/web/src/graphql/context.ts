@@ -18,6 +18,7 @@ export interface GraphQLContext {
 }
 
 export async function createContext(request: NextRequest): Promise<GraphQLContext> {
+
   try {
     const session = await auth0.getSession();
 
