@@ -26,7 +26,7 @@ const fetchSimilarTodos = async (
 interface UseTodoSearchOptions {
   topK?: number;
   minScore?: number;
-  /** trueの場合のみ検索を実行（デフォルト: queryが空でない場合に実行）*/
+  /** trueの場合のみ検索を実行（デフォルト: queryが2文字以上の場合）*/
   enabled?: boolean;
 }
 
@@ -47,7 +47,7 @@ export const useTodoSearch = (
   const { topK = 10, minScore = 0.5, enabled } = options;
 
   const isEnabled =
-    enabled !== undefined ? enabled : query.trim().length > 2;
+    enabled !== undefined ? enabled : query.trim().length >= 2;
 
   return useQuery<SimilarTodosResponse, Error>({
     queryKey: ["todoSearch", query.trim(), topK, minScore],

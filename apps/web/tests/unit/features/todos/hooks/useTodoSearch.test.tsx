@@ -33,14 +33,14 @@ describe("useTodoSearch", () => {
   });
 
   describe("enabled判定", () => {
-    it("queryが3文字以上の場合は検索を実行する", async () => {
+    it("queryが2文字以上の場合は検索を実行する", async () => {
       server.use(
         http.get("*/api/todos/search", () =>
           HttpResponse.json(mockSearchResponse),
         ),
       );
 
-      const { result } = renderHook(() => useTodoSearch("テスト検索"), {
+      const { result } = renderHook(() => useTodoSearch("検索"), {
         wrapper: queryClientWrapper(),
       });
 
@@ -51,11 +51,11 @@ describe("useTodoSearch", () => {
       expect(result.current.data?.results).toHaveLength(2);
     });
 
-    it("queryが2文字以下の場合は検索を実行しない", async () => {
+    it("queryが1文字以下の場合は検索を実行しない", async () => {
       const fetchSpy = vi.fn(() => HttpResponse.json(mockSearchResponse));
       server.use(http.get("*/api/todos/search", fetchSpy));
 
-      const { result } = renderHook(() => useTodoSearch("AB"), {
+      const { result } = renderHook(() => useTodoSearch("A"), {
         wrapper: queryClientWrapper(),
       });
 
