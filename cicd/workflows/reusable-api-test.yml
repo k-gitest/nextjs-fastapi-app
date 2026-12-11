@@ -97,6 +97,8 @@ jobs:
 
       - name: Check coverage threshold
         if: inputs.strict-mode
+        env:
+          COVERAGE_THRESHOLD: ${{ inputs.coverage-threshold }}
         run: |
           COVERAGE=$(cat coverage.json | python3 -c "
           import json, sys
@@ -104,10 +106,10 @@ jobs:
           print(data['totals']['percent_covered_display'])
           ")
           echo "Coverage: ${COVERAGE}%"
-          if python3 -c "exit(0 if float('${COVERAGE}') >= ${{ inputs.coverage-threshold }} else 1)"; then
+          if COVERAGE="$COVERAGE" python3 -c "import os; exit(0 if float(os.environ['COVERAGE']) >= float(os.environ['COVERAGE_THRESHOLD']) else 1)"; then
             echo "Coverage check passed"
           else
-            echo "Coverage ${COVERAGE}% is below threshold ${{ inputs.coverage-threshold }}%"
+            echo "Coverage ${COVERAGE}% is below threshold ${COVERAGE_THRESHOLD}%"
             exit 1
           fi
         working-directory: apps/api

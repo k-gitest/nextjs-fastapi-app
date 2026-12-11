@@ -23,11 +23,14 @@ jobs:
           fetch-depth: 0
       
       - name: Validate commit messages
+        env:
+          BASE_REF: ${{ github.base_ref }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           echo "Checking commit messages format..."
           
           # Get all commits in this PR
-          COMMITS=$(git log --format=%s origin/${{ github.base_ref }}..${{ github.event.pull_request.head.sha }})
+          COMMITS=$(git log --format=%s "origin/${BASE_REF}..${HEAD_SHA}")
           
           # Check each commit
           echo "$COMMITS" | while read -r message; do
@@ -148,23 +151,27 @@ jobs:
     
     steps:
       - name: Create PR Summary
+        env:
+          COMMIT_MESSAGE_RESULT: ${{ needs.commit-message.result }}
+          FILE_SIZE_RESULT: ${{ needs.file-size.result }}
+          SECRET_SCAN_RESULT: ${{ needs.secret-scan.result }}
         run: |
           echo "## 📋 PR Quality Check Summary" >> $GITHUB_STEP_SUMMARY
           echo "" >> $GITHUB_STEP_SUMMARY
           
-          if [ "${{ needs.commit-message.result }}" == "success" ]; then
+          if [ "$COMMIT_MESSAGE_RESULT" == "success" ]; then
             echo "- ✅ Commit messages follow Conventional Commits" >> $GITHUB_STEP_SUMMARY
           else
             echo "- ❌ Commit messages validation failed" >> $GITHUB_STEP_SUMMARY
           fi
           
-          if [ "${{ needs.file-size.result }}" == "success" ]; then
+          if [ "$FILE_SIZE_RESULT" == "success" ]; then
             echo "- ✅ No large files detected" >> $GITHUB_STEP_SUMMARY
           else
             echo "- ❌ Large files detected" >> $GITHUB_STEP_SUMMARY
           fi
           
-          if [ "${{ needs.secret-scan.result }}" == "success" ]; then
+          if [ "$SECRET_SCAN_RESULT" == "success" ]; then
             echo "- ✅ No secrets detected" >> $GITHUB_STEP_SUMMARY
           else
             echo "- ⚠️  Potential secrets detected - please review" >> $GITHUB_STEP_SUMMARY
