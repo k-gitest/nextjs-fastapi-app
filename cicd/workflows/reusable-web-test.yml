@@ -76,6 +76,8 @@ jobs:
 
       - name: Check coverage threshold
         if: inputs.strict-mode
+        env:
+          COVERAGE_THRESHOLD: ${{ inputs.coverage-threshold }}
         run: |
           if [ ! -f coverage/coverage-summary.json ]; then
             echo "coverage-summary.json not found. Available files:"
@@ -87,8 +89,8 @@ jobs:
             process.stdout.write(String(data.total.lines.pct));
           ")
           echo "Coverage: ${COVERAGE}%"
-          if (( $(echo "$COVERAGE < ${{ inputs.coverage-threshold }}" | bc -l) )); then
-            echo "Coverage ${COVERAGE}% is below threshold ${{ inputs.coverage-threshold }}%"
+          if (( $(echo "$COVERAGE < $COVERAGE_THRESHOLD" | bc -l) )); then
+            echo "Coverage ${COVERAGE}% is below threshold ${COVERAGE_THRESHOLD}%"
             exit 1
           fi
         working-directory: apps/web
