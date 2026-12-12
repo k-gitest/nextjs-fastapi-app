@@ -154,9 +154,11 @@ jobs:
         if: steps.meta.outputs.has_changes == 'true'
         env:
           TF_API_TOKEN: ${{ secrets.TF_API_TOKEN }}
+          WS_NAME: ${{ steps.meta.outputs.workspace_name }}
+          HCP_RUN_ID: ${{ steps.meta.outputs.hcp_run_id }}
         run: |
           bash .github/scripts/hcp-verify-run-workspace.sh \
-            "$TF_ORG" "${{ steps.meta.outputs.workspace_name }}" "${{ steps.meta.outputs.hcp_run_id }}"
+            "$TF_ORG" "$WS_NAME" "$HCP_RUN_ID"
 
       # 現在のワークスペース ID が、plan 時に記録した ID と一致すること（取得できない場合も失敗）
       - name: Verify workspace ID matches plan
@@ -186,13 +188,15 @@ jobs:
         env:
           HAS_CHANGES: ${{ steps.meta.outputs.has_changes }}
           HCP_RUN_ID: ${{ steps.meta.outputs.hcp_run_id }}
+          TF_ENV: ${{ inputs.environment }}
+          PLAN_RUN_ID: ${{ inputs.plan-workflow-run-id }}
         run: |
           {
-            echo "## Terraform Apply (${{ inputs.environment }})"
+            echo "## Terraform Apply (${TF_ENV})"
             echo ""
             echo "| Item | Value |"
             echo "| --- | --- |"
-            echo "| Plan workflow run ID (GitHub Actions) | \`${{ inputs.plan-workflow-run-id }}\` |"
+            echo "| Plan workflow run ID (GitHub Actions) | \`${PLAN_RUN_ID}\` |"
             echo "| HCP Terraform run ID | \`${HCP_RUN_ID:-n/a}\` |"
             echo "| Commit | \`${GITHUB_SHA}\` |"
             echo "| Has changes | \`${HAS_CHANGES}\` |"
@@ -231,11 +235,14 @@ jobs:
 
       - name: Create Deployment Summary
         if: steps.apply.outcome == 'success'
+        env:
+          TF_ENV: ${{ inputs.environment }}
+          APPLIED: ${{ steps.apply.outputs.applied }}
         run: |
           echo "## 🚀 Terraform Apply Completed" >> $GITHUB_STEP_SUMMARY
           echo "" >> $GITHUB_STEP_SUMMARY
-          echo "**Environment:** \`${{ inputs.environment }}\`" >> $GITHUB_STEP_SUMMARY
-          if [ "${{ steps.apply.outputs.applied }}" == "true" ]; then
+          echo "**Environment:** \`${TF_ENV}\`" >> $GITHUB_STEP_SUMMARY
+          if [ "$APPLIED" == "true" ]; then
             echo "**Status:** ✅ Success" >> "$GITHUB_STEP_SUMMARY"
           else
             echo "**Status:** ✅ Success (No changes — terraform apply skipped)" >> "$GITHUB_STEP_SUMMARY"

@@ -57,15 +57,18 @@ jobs:
         working-directory: apps/web
 
       - name: Wait for services
+        env:
+          WEB_URL: ${{ vars.WEB_URL }}
+          API_URL: ${{ vars.API_URL }}
         run: |
           echo "Waiting for web to be ready..."
-          timeout 120 bash -c 'until curl -f -s "${{ vars.WEB_URL }}" > /dev/null; do sleep 5; done' || {
+          timeout 120 bash -c 'until curl -f -s "$WEB_URL" > /dev/null; do sleep 5; done' || {
             echo "❌ Web not responding after 2 minutes"
             exit 1
           }
 
           echo "Waiting for API health check..."
-          timeout 120 bash -c 'until curl -f -s "${{ vars.API_URL }}/health" > /dev/null 2>&1; do sleep 5; done' || {
+          timeout 120 bash -c 'until curl -f -s "$API_URL/health" > /dev/null 2>&1; do sleep 5; done' || {
             echo "⚠️  API health check not responding (may not be implemented yet)"
             echo "Continuing without health check..."
           }
@@ -125,14 +128,18 @@ jobs:
 
       - name: Create summary
         if: always()
+        env:
+          WEB_URL: ${{ vars.WEB_URL }}
+          API_URL: ${{ vars.API_URL }}
+          JOB_STATUS: ${{ job.status }}
         run: |
           echo "## 🔥 Smoke Tests (Staging)" >> $GITHUB_STEP_SUMMARY
           echo "" >> $GITHUB_STEP_SUMMARY
           echo "**Environment:** \`staging\`" >> $GITHUB_STEP_SUMMARY
-          echo "**Web:** ${{ vars.WEB_URL }}" >> $GITHUB_STEP_SUMMARY
-          echo "**API:** ${{ vars.API_URL }}" >> $GITHUB_STEP_SUMMARY
+          echo "**Web:** ${WEB_URL}" >> $GITHUB_STEP_SUMMARY
+          echo "**API:** ${API_URL}" >> $GITHUB_STEP_SUMMARY
           echo "" >> $GITHUB_STEP_SUMMARY
-          if [ "${{ job.status }}" == "success" ]; then
+          if [ "$JOB_STATUS" == "success" ]; then
             echo "✅ Smoke tests passed" >> $GITHUB_STEP_SUMMARY
           else
             echo "❌ Smoke tests failed" >> $GITHUB_STEP_SUMMARY

@@ -83,9 +83,11 @@ jobs:
         if: steps.plan.outputs.hcp_run_id != ''
         env:
           TF_API_TOKEN: ${{ secrets.TF_API_TOKEN }}
+          TF_ENV: ${{ inputs.environment }}
+          HCP_RUN_ID: ${{ steps.plan.outputs.hcp_run_id }}
         run: |
           bash .github/scripts/hcp-verify-run-workspace.sh \
-            "$TF_ORG" "nextjs-fastapi-${{ inputs.environment }}" "${{ steps.plan.outputs.hcp_run_id }}"
+            "$TF_ORG" "nextjs-fastapi-${TF_ENV}" "$HCP_RUN_ID"
 
       - name: Create metadata
         env:
@@ -126,18 +128,19 @@ jobs:
         env:
           HAS_CHANGES: ${{ steps.plan.outputs.has_changes }}
           HCP_RUN_ID: ${{ steps.plan.outputs.hcp_run_id }}
+          TF_ENV: ${{ inputs.environment }}
         run: |
           {
-            echo "## Terraform Plan (${{ inputs.environment }})"
+            echo "## Terraform Plan (${TF_ENV})"
             echo ""
             echo "| Item | Value |"
             echo "| --- | --- |"
             echo "| Has changes | \`${HAS_CHANGES}\` |"
             echo "| Commit | \`${GITHUB_SHA}\` |"
-            echo "| HCP workspace | \`nextjs-fastapi-${{ inputs.environment }}\` |"
+            echo "| HCP workspace | \`nextjs-fastapi-${TF_ENV}\` |"
             echo "| HCP Terraform run ID | \`${HCP_RUN_ID:-n/a}\` |"
             echo "| **GitHub Actions run ID (\`plan-workflow-run-id\`)** | \`${GITHUB_RUN_ID}\` |"
-            echo "| Artifact | \`tfplan-${{ inputs.environment }}\` (retention: 3 days) |"
+            echo "| Artifact | \`tfplan-${TF_ENV}\` (retention: 3 days) |"
             echo ""
             echo "Apply: run **Terraform Apply** from the same branch/commit with \`plan-workflow-run-id=${GITHUB_RUN_ID}\`."
             echo ""
