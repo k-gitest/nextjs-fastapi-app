@@ -40,6 +40,7 @@
 31. [サードパーティActionのSHA固定と更新手順](#31-サードパーティactionのsha固定と更新手順)
 32. [FastAPIの静的型チェックとLint](#32-fastapi-の静的型チェックとlint)
 33. [API サービスのリージョン・ホストの付け替え](#33-api-サービスのリージョンホストの付け替え)
+34. [GitHub Actions の式の扱い（run: / script:）](#34-github-actions-の式の扱いrun--script)
 
 ---
 
@@ -3177,3 +3178,48 @@ Vector indexing のWebhookはHTTP 202を返した後にBackgroundTasksで処理�
 3. 33.3 の確認と、滞留・DLQ の確認を行う
  
 旧サービスがリージョンの制限で失敗していた場合、戻すと同じ失敗が再発する。
+
+## 34. GitHub Actions の式の扱い（run: / script:）
+
+`run:` と `actions/github-script` の `script:` に `${{ }}` を直接埋め込まず、`env:` 経由で渡す。値は、シェルでは `"$VAR"`、`github-script` では `process.env.VAR` で参照する。`if:`、`with:`（`script:` を除く）、`env:`、`name:` などスクリプト本文以外の式は対象外。
+
+### 34.1 変更時の確認
+
+workflow や composite action を追加・変更したときに確認する。
+
+```bash
+grep -rn '\${{' .github/workflows .github/actions
+```
+
+出力された行が、次のいずれかであることを確認する。
+
+- `env:` の右辺
+- `if:`、`with:`（`github-script` の `script:` を除く）、`name:`、`environment:`、`concurrency:`、`working-directory:`、`outputs:`、cache の `key:` など、スクリプト本文以外
+
+`run: |` や `script: |` のブロックの中に `${{` が残っていれば、`env:` 経由に直す。grep は行単位のため、ブロックの中かどうかは目視で確認する。
+
+必要に応じて、ローカルで actionlint を一度実行すると、構文やキーの位置の誤りも確認できる（CI には導入していない）。
+
+```bash
+docker run --rm -v "$PWD:/repo" --workdir /repo rhysd/actionlint:latest -color <変更したworkflow>
+```
+
+既存の警告（`ubuntu-26.04` の runner label、`$GITHUB_STEP_SUMMARY` の SC2086、SC2129）は、`staging` と比べて差分がなければ対応しない。
+
+**`bash -c` に渡すスクリプトについて**: `timeout ... bash -c '... "$WEB_URL" ...'` のように、シングルクォートで渡したスクリプト内の `$VAR` は、外側のシェルでは展開されず、子の `bash` が環境変数として展開する。ステップの `env:` で設定した値は子プロセスに引き継がれるため、意図どおりに動作する。ShellCheck は SC2016 を出すが、対応しない。
+
+### 34.2 変更後の検証
+
+変更した workflow が実際に実行されることを確認する。実行されなかった箇所は「未検証」として記録し、後で確認できた時点で更新する。
+
+| 種類 | 対象の例 | 検証方法 |
+|---|---|---|
+| PR で動く workflow | `pr-check.yml`、`terraform-plan.yml`、`terraform-fmt.yml`、reusable の test | 変更したPR自身の CI と、マージ後の CI |
+| 手動実行の workflow | `terraform-plan-manual.yml`、`terraform-apply.yml`、`e2e-smoke-test-*.yml` | 変更ブランチを「Use workflow from」で選び、`workflow_dispatch` で実行（23.4） |
+| production 系 | production の apply、smoke | `staging → main` のリリース後に確認 |
+
+注意:
+
+- **条件付きのステップは、PR の CI で実行されない場合がある**。例: `terraform-plan.yml` の plan ジョブ（`terraform/**` の変更時のみ）、`terraform-fmt.yml` の Comment（fmt 失敗時のみ）、reusable test のカバレッジ閾値（`strict-mode: true` の production のみ）
+- **`terraform-apply.yml` の `Verify HCP run and workspace` は、変更ありの plan のときだけ実行される**。変更なしの plan → apply では通らないため、25.7 の手順（staging の使い捨てブランチで、リソースの追加と revert を plan → apply）で確認する
+- production に変更を入れて検証しない。production で確認できない経路は未検証として記録する
