@@ -31,7 +31,11 @@ def configure_structlog() -> None:
     if is_development:
         processors: list[structlog.types.Processor] = [
             *shared_processors,
-            structlog.dev.ConsoleRenderer(),
+            structlog.dev.ConsoleRenderer(
+                exception_formatter=structlog.dev.RichTracebackFormatter(
+                    show_locals=False
+                )
+            ),
         ]
     else:
         processors = [
