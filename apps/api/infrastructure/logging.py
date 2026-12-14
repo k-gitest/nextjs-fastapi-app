@@ -8,11 +8,28 @@ structlog 設定
 - contextvars で request スコープのコンテキストを自動伝播
 - stdlib.LoggerFactory で Sentry / pytest caplog と統合可能にする
 """
+import copy
 import logging
 
 import structlog
 
 from api.config import settings
+
+
+class AppLogFormatter(logging.Formatter):
+    """
+    自アプリ（api.*）のログに、標準形式の Traceback を追記しない Formatter。
+
+    例外は structlog が整形してメッセージに含めるため、そのままでは同じ例外が二重に出力される。
+    元の LogRecord は Sentry や caplog も参照するので、コピー側だけを変更する。
+    """
+
+    def format(self, record: logging.LogRecord) -> str:
+        if record.name.startswith("api."):
+            record = copy.copy(record)
+            record.exc_info = None
+            record.exc_text = None
+        return super().format(record)
 
 
 def configure_structlog() -> None:
@@ -54,7 +71,9 @@ def configure_structlog() -> None:
     )
 
     # 自アプリログの基本設定のみ。uvicorn access log は access_log_middleware で JSON 出力
-    logging.basicConfig(level=logging.INFO)
+    handler = logging.StreamHandler()
+    handler.setFormatter(AppLogFormatter(logging.BASIC_FORMAT))
+    logging.basicConfig(level=logging.INFO, handlers=[handler])
 
     # uvicorn.access のデフォルト出力（プレーンテキスト）を無効化する。
     # access log は AccessLogMiddleware が structlog 経由で JSON 出力するため不要。
