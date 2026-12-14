@@ -7,12 +7,14 @@ dict_tracebacks（show_locals=True がデフォルト）が原因で、スタッ
 import json
 import logging
 import re
+import sys
 
 import pytest
 import structlog
 
 from api.config import settings
 from api.infrastructure.logging import configure_structlog
+from api.infrastructure.logging import AppLogFormatter
 
 SECRET = "Bearer test-secret-token-do-not-log"
 
@@ -80,6 +82,16 @@ def _raise_with_runtime_token():
     raise ValueError("boom")
 
 
+def _record_with_exception(logger_name: str) -> logging.LogRecord:
+    try:
+        raise ValueError("boom")
+    except ValueError:
+        exc_info = sys.exc_info()
+    return logging.LogRecord(
+        logger_name, logging.ERROR, __file__, 1, "message", None, exc_info
+    )
+
+
 class TestExceptionLogDoesNotLeakLocals:
     def test_locals_and_secret_are_not_in_output(self, json_logging):
         output = _log_exception_output(json_logging)
@@ -126,3 +138,27 @@ class TestConsoleExceptionDoesNotLeakLocals:
         # Rich は任意の位置で折り返すため、位置の確認は空白をすべて除いて行う
         compact = re.sub(r"\s+", "", output)
         assert re.search(r"test_logging\.py:\d+in_raise_with_runtime_token", compact)
+
+
+class TestAppLogFormatter:
+    @pytest.mark.parametrize("cached", [False, True])
+    def test_app_logger_has_no_traceback_and_record_is_unchanged(self, cached):
+        record = _record_with_exception("api.error_handlers")
+        assert record.exc_info is not None
+        if cached:  # 先に別のハンドラーが整形して exc_text が入っている場合
+            record.exc_text = logging.Formatter().formatException(record.exc_info)
+        exc_info, exc_text = record.exc_info, record.exc_text
+
+        output = AppLogFormatter(logging.BASIC_FORMAT).format(record)
+
+        assert output == "ERROR:api.error_handlers:message"
+        assert record.exc_info is exc_info
+        assert record.exc_text == exc_text
+
+    def test_other_logger_keeps_traceback(self):
+        record = _record_with_exception("other.lib")
+
+        output = AppLogFormatter(logging.BASIC_FORMAT).format(record)
+
+        assert "Traceback (most recent call last)" in output
+        assert "ValueError: boom" in output
