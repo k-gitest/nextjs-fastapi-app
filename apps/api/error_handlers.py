@@ -21,6 +21,7 @@ from fastapi.responses import JSONResponse
 
 from .exceptions import BaseAppError
 from .error_reporting import ErrorMonitor
+from .infrastructure.logging import mark_exception_logged
 
 logger = structlog.get_logger(__name__)
 
@@ -139,6 +140,8 @@ def register_exception_handlers(app: FastAPI) -> None:
             method=request.method,
             exception_type=exc.__class__.__name__,
         )
+        # 記録できた後に印を付ける。これより後の失敗は、別の例外として Uvicorn に出力される
+        mark_exception_logged(exc)
 
         ErrorMonitor.log_error(
             exception=exc,

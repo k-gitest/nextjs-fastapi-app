@@ -385,15 +385,15 @@ RuntimeError: Caught handled exception, but response already started.
 
 Sentry → Issues で、Vector の失敗イベントを確認する。
 
-通常のインデックス処理は `transaction` タグが `/webhooks/vector-indexing`、再構築処理は `/internal/rebuild-vector-index` で、`logger` タグが `api.error_handlers` のイベント（`RuntimeError: Caught handled exception, but response already started.`）を探す。
+通常のインデックス処理は `transaction` タグが `/webhooks/vector-indexing`、再構築処理は `/internal/rebuild-vector-index` で、`logger` タグが `api.error_handlers` のイベントを探す。例外の型では絞り込まない。
 
-BackgroundTask 内の失敗は、レスポンスの送信後に発生するため、このイベントとして届く。`route`・`error_type`・`unhandled` のタグは付かない（`route` は Message の中に実際のパスとして出るだけで、タグではない）。元の例外（`VectorError` など）は、このイベントの原因（cause）として記録される。
+`BaseAppError`（`VectorError` など）の失敗は `RuntimeError: Caught handled exception, but response already started.` として届き、元の例外は原因（cause）に記録される。それ以外の例外（`ValueError` など）は、元の型のまま届く。`route`・`error_type`・`unhandled` のタグは付かない（`route` は Message の中に実際のパスとして出るだけで、タグではない）。
 
 同じ失敗で、別のイベントが届くことがある（例: Upstash の `UpstashError`（`vector_delete_failed`）、embedding の `ClientError`）。原因の確認に使う。
 
 Issue を開き、次を確認する。
 
-- 例外の連鎖（`RuntimeError` → `VectorError` → 元の例外）で、原因を確認する
+- 例外の型と連鎖（`RuntimeError` の場合は `VectorError` → 元の例外）で、原因を確認する
 - Breadcrumbs（トレース）の `vector_indexing_failed` で、`todo_id`・`operation`・`correlation_id` を確認する。このログは通常のインデックス処理だけに出る。再構築の失敗には出ない
 
 `correlation_id` の値をコピーし、以降の Step の DB・ログ側の追跡に使う。
@@ -430,7 +430,7 @@ Vector の処理結果はログで判断する。
 - 成功（単体）: `vector_upserted` または `vector_deleted`
 - 失敗（単体）: `vector_indexing_failed`。`todo_id`・`operation`・`correlation_id` を確認する
 - 成功（一括再構築）: `bulk_vector_indexing_completed`
-- 失敗（一括再構築）: 専用の失敗ログはない。Sentry の `RuntimeError` のイベントと、同じ時刻の別イベント（embedding や upsert の失敗）で確認する
+- 失敗（一括再構築）: 専用の失敗ログはない。Sentry の `logger` タグが `api.error_handlers` のイベントと、同じ時刻の別イベント（embedding や upsert の失敗）で確認する
 
 Vector は、失敗しても自動では再送されない。Webhook は HTTP 202 を先に返し、マーカー記録後の再配送もスキップされる。
 
@@ -456,7 +456,7 @@ docker compose logs api --tail=50 | grep <correlation_id>
 
 ## 6-1. Vector の delete 失敗時の手動復旧
 
-**症状**: Sentry で、`transaction` タグが `/webhooks/vector-indexing` の `RuntimeError` のイベントが通知され、Breadcrumbs や API ログに `vector_indexing_failed`（`operation=delete`）が出ている。削除済み Todo のベクトルが Upstash Vector に残っている可能性がある。
+**症状**: Sentry で、`transaction` タグが `/webhooks/vector-indexing`、`logger` タグが `api.error_handlers` のイベントが通知され、Breadcrumbs や API ログに `vector_indexing_failed`（`operation=delete`）が出ている。削除済み Todo のベクトルが Upstash Vector に残っている可能性がある。
 
 **再構築では直らない理由**
 
