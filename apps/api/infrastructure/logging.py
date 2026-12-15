@@ -15,6 +15,28 @@ import structlog
 
 from api.config import settings
 
+_LOGGED_MARKER = "_app_logged"
+
+
+def mark_exception_logged(exc: BaseException) -> None:
+    """アプリ側のログに記録した例外に印を付ける。"""
+    setattr(exc, _LOGGED_MARKER, True)
+
+
+class UvicornLoggedExceptionFilter(logging.Filter):
+    """
+    アプリ側で記録済みの例外を、Uvicorn が再び出力しないようにする Filter。
+
+    印のない例外（例外ハンドラー自体の失敗など）は、そのまま出力する。
+    """
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        exc = record.exc_info[1] if record.exc_info else None
+        return not getattr(exc, _LOGGED_MARKER, False)
+
+
+_uvicorn_logged_exception_filter = UvicornLoggedExceptionFilter()
+
 
 class AppLogFormatter(logging.Formatter):
     """
@@ -78,3 +100,6 @@ def configure_structlog() -> None:
     # uvicorn.access のデフォルト出力（プレーンテキスト）を無効化する。
     # access log は AccessLogMiddleware が structlog 経由で JSON 出力するため不要。
     logging.getLogger("uvicorn.access").setLevel(logging.WARNING)
+
+    # アプリ側で記録済みの例外は、uvicorn の "Exception in ASGI application" に出さない。
+    logging.getLogger("uvicorn.error").addFilter(_uvicorn_logged_exception_filter)

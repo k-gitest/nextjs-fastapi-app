@@ -3381,6 +3381,12 @@ uvicorn access logのJSON化まで、全コードのstructlog化が完了して�
 
 全コードで`structlog.get_logger(__name__)`を使用する。`logging.getLogger`は新規コードに使用しない。
 
+### 例外ログの出力
+
+`api.` で始まるロガーは、例外情報を構造化ログ（`exception`）に含める。標準 logging のハンドラーが追記するプレーンな Traceback は、`AppLogFormatter` が LogRecord のコピーから `exc_info` / `exc_text` を除いて抑止する。元の LogRecord は変更しないため、Sentry は例外情報を利用できる。
+
+アプリの例外ハンドラーで記録した例外は、Uvicorn の `Exception in ASGI application` に出力しない（`UvicornLoggedExceptionFilter`）。ログは `api.error_handlers` の `unhandled_exception` を参照する。例外ハンドラー自体が失敗した場合などは、Uvicorn の Traceback が出力される。
+
 ---
 
 ## エラー設計（BaseAppError 4層管理）
@@ -3556,11 +3562,11 @@ email_domain=email.split("@")[-1] # ドメインのみ記録（個人を特定�
 
 通知先：Slack（staging: `#dev-alerts` / production: `#prod-alerts`）
 
-Vector の Alert Rule は、`/webhooks/vector-indexing` と `/internal/rebuild-vector-index` の BackgroundTask の失敗を対象とする。BackgroundTask の失敗は、レスポンスの送信後に発生するため、原因を問わず `RuntimeError: Caught handled exception, but response already started.` として、`logger` タグが `api.error_handlers` のイベントが1件届く。このイベントを監視対象とする。
+Vector の Alert Rule は、`/webhooks/vector-indexing` と `/internal/rebuild-vector-index` の BackgroundTask の失敗を対象とする。BackgroundTask で送出された例外は、レスポンスの送信後でも `api.error_handlers` に届き、`logger` タグが `api.error_handlers` のイベントになる。このイベントを監視対象とする。例外の型は原因によって異なる。`BaseAppError`（`VectorError` など）は `RuntimeError: Caught handled exception, but response already started.` になり、専用のハンドラーがない例外（`ValueError` など）は元の型のまま届く。
 
 同じ失敗で届く別のイベント（`vector_delete_failed` の `UpstashError`、embedding の `ClientError` など）は、`logger` タグが異なるため、この Rule の対象にならない。通知は失敗1回につき1回になる。
 
-`route`・`error_type`・`unhandled` は、Sentry のタグとしては付かない（`route` は Message の中に出るだけである）。Alert Rule の条件には、`transaction` タグと `logger` タグを使う。両方のルートで、この形のイベントが届くことを、staging で確認済み（2026-12-02）。
+`route`・`error_type`・`unhandled` は、Sentry のタグとしては付かない（`route` は Message の中に出るだけである）。Alert Rule の条件には、`transaction` タグと `logger` タグを使う。両方のルートで、`RuntimeError` の形のイベントが届くことを、staging で確認済み（2026-12-02）。
 
 `unsupported_event_type`はAnalyticsEventTypeによる入力制約によりサービス層では発生しないため、監視対象外とした。
 
