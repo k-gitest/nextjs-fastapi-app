@@ -3387,6 +3387,8 @@ uvicorn access logのJSON化まで、全コードのstructlog化が完了して�
 
 アプリの例外ハンドラーで記録した例外は、Uvicorn の `Exception in ASGI application` に出力しない（`UvicornLoggedExceptionFilter`）。ログは `api.error_handlers` の `unhandled_exception` を参照する。例外ハンドラー自体が失敗した場合などは、Uvicorn の Traceback が出力される。
 
+想定外の例外のスタックは api.error_handlers にだけ出力する。api.error_decorators のログは component / operation などの情報を持ち、スタックを持たない（Webhook の BaseAppError / HTTPException は除く）。
+
 ---
 
 ## エラー設計（BaseAppError 4層管理）

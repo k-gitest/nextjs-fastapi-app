@@ -8,11 +8,14 @@ Webhook呼び出しの構造化ログ出力に責務を限定する。
 設計方針:
 - service_error_handler: サービス層の業務例外(Warning)と予期せぬ例外(Critical)を分類
 - log_webhook_call: Webhook呼び出しの開始・終了・失敗を固定イベント名で構造化ログ出力
-- structlogを使用し、例外発生時はスタックトレースを確実に保持
+- structlogを使用する
+- 例外のスタックトレースは、1つの例外につき1回だけログに出す。
+  想定外の例外は error_handlers が出力するため、デコレーターでは出力しない
 """
 import asyncio
 import functools
 from fastapi import Request
+from starlette.exceptions import HTTPException
 
 import structlog
 
@@ -20,6 +23,9 @@ from .error_reporting import ErrorMonitor
 from .exceptions import BaseAppError
 
 logger = structlog.get_logger(__name__)
+
+# error_handlers の専用ハンドラーが処理し、スタックトレースを出力しない例外
+_NOT_TRACED_BY_HANDLERS = (BaseAppError, HTTPException)
 
 
 def service_error_handler(func):
@@ -66,12 +72,13 @@ def service_error_handler(func):
 
         except Exception as e:
         	# 予期しないエラーはSentryに送信して再送出
-            # logger.error + str(e) をやめ、スタックトレースを保持する logger.exception に変更
-            logger.exception(
+            # スタックトレースは error_handlers が出力するため、ここでは出力しない
+            logger.error(
                 "service_unexpected_error",
                 service="api",
                 component=class_name,
                 operation=operation,
+                exception_type=e.__class__.__name__,
             )
             # Sentry連携(ErrorMonitor)のために例外オブジェクト e は必要なので維持
             ErrorMonitor.log_error(
@@ -90,6 +97,21 @@ def service_error_handler(func):
             raise
 
     return wrapper
+
+
+def _log_webhook_failure(exc: Exception, webhook_name: str, client_host: str) -> None:
+    """webhook_failed を出力する。except 節の中から呼ぶ。"""
+    log = (
+        logger.exception
+        if isinstance(exc, _NOT_TRACED_BY_HANDLERS)
+        else logger.error
+    )
+    log(
+        "webhook_failed",
+        webhook=webhook_name,
+        client_host=client_host,
+        exception_type=exc.__class__.__name__,
+    )
 
 
 def log_webhook_call(webhook_name: str):
@@ -121,12 +143,8 @@ def log_webhook_call(webhook_name: str):
                     logger.info("webhook_completed", webhook=webhook_name)
                     return response
                 except Exception as e:
-                    # 1. スタックトレースをJSONに構造化して埋め込むため logger.exception に変更
-                    logger.exception(
-                        "webhook_failed",
-                        webhook=webhook_name,
-                        client_host=client_host,
-                    )
+                    # 1. ハンドラー側で出力されない例外だけ、ここでスタックトレースを残す
+                    _log_webhook_failure(e, webhook_name, client_host)
                     ErrorMonitor.log_error(
                         exception=e,
                         context={"webhook": webhook_name, "remote_addr": client_host},
@@ -160,12 +178,8 @@ def log_webhook_call(webhook_name: str):
                     logger.info("webhook_completed", webhook=webhook_name)
                     return response
                 except Exception as e:
-                    # 1. 同様に logger.exception に変更
-                    logger.exception(
-                        "webhook_failed",
-                        webhook=webhook_name,
-                        client_host=client_host,
-                    )
+                    # 1. 同上
+                    _log_webhook_failure(e, webhook_name, client_host)
                     ErrorMonitor.log_error(
                         exception=e,
                         context={"webhook": webhook_name, "remote_addr": client_host},
