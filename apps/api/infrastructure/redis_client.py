@@ -1,4 +1,3 @@
-
 """
 Upstash Redis クライアント（シングルトン）
 
@@ -145,11 +144,16 @@ class RedisClient:
         Returns:
             str: ロック取得成功時はlock_id（UUID）
             None: ロック取得失敗（既に別プロセスが保持）
+
+        Note:
+            SET NX が失敗したとき、SDK は None ではなく False を返す
+            （upstash-redis 1.7.0 で確認）。None との比較では、
+            取得失敗を成功と誤判定するため、真偽で判定する。
         """
         lock_id = str(uuid.uuid4())
         client = self._get_client()
         result = client.set(key, lock_id, nx=True, ex=ex)
-        return lock_id if result is not None else None
+        return lock_id if result else None
 
     def release_lock(self, key: str, lock_id: str) -> bool:
         """
