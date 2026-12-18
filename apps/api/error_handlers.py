@@ -48,14 +48,6 @@ def register_exception_handlers(app: FastAPI) -> None:
             error_code=exc.code,
             status_code=exc.status_code,
         )
-        
-        # internal_info をログに出力
-        if hasattr(exc, "internal_info") and exc.internal_info:
-            logger.error(
-                "application_error",
-                error_code=exc.code,
-                status_code=exc.status_code,
-            )
 
         # 500系はSentryに送信
         if exc.status_code >= 500:
