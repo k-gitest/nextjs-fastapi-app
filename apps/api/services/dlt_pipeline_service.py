@@ -125,7 +125,9 @@ class DltPipelineService:
             raise
 
         except Exception as e:
-            log.exception(
+            # スタックトレースは、AnalyticsError の原因（raise ... from e）として
+            # webhook_failed が出力するため、ここでは出力しない
+            log.error(
                 "dlt_pipeline_failed",
                 exception_type=e.__class__.__name__,
             )
