@@ -1,5 +1,5 @@
 # --- 1. ビルドステージ ---
-FROM ghcr.io/astral-sh/uv:python3.12-bookworm-slim AS builder
+FROM ghcr.io/astral-sh/uv:0.13.17-python3.12-trixie-slim AS builder
 
 WORKDIR /workspace/apps/api
 
@@ -10,7 +10,7 @@ COPY apps/api/pyproject.toml apps/api/uv.lock* ./
 RUN uv sync --frozen --no-cache
 
 # --- 2. 最終ステージ (実行環境) ---
-FROM python:3.12-slim AS final
+FROM python:3.12-slim-trixie AS final
 
 WORKDIR /workspace
 

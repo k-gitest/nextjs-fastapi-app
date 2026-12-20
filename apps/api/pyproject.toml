@@ -35,6 +35,9 @@ dev = [
     "pyright>=1.1.414",
 ]
 
+[tool.uv]
+required-version = "==0.13.17"
+
 [tool.ruff.lint]
 extend-select = ["B"]
 
