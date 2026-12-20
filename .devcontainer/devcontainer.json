@@ -15,7 +15,9 @@
     "ghcr.io/devcontainers/features/docker-in-docker:1": {
       "moby": true
     },
-    "ghcr.io/devcontainers-contrib/features/uv:1": {} // uvを追加
+    "ghcr.io/va-h/devcontainers-features/uv:1": {
+      "version": "0.13.17"
+    }
   },
   "mounts": [
     "source=playwright-cache,target=/home/vscode/.cache/ms-playwright,type=volume"

@@ -3074,8 +3074,63 @@ git cat-file -t <SHA>   # commit と出ればよい
 
 ### 31.5 注意
 
-- Actionのコミットを固定しても、そのActionが取得するツールのバージョンは固定されない。たとえば `astral-sh/setup-uv` の `version: 'latest'` は、`uv` 本体を固定しない。
+- Actionのコミットを固定しても、そのActionが取得するツールのバージョンは固定されない。たとえば `astral-sh/setup-uv` が取得する `uv` 本体は、`version:` で別に固定する（31.6）。
 - 固定したSHAは、更新しない限りそのまま使われる。脆弱性の情報などでActionの更新が必要になった場合は、上の手順で手動更新する。
+
+### 31.6 uv 本体のバージョン固定
+
+`uv` 本体は、次の4か所で同じバージョン（現在は 0.13.17）に固定する。
+
+| 場所 | 指定 |
+|---|---|
+| `.github/actions/setup-python/action.yml` | `astral-sh/setup-uv` の `version: '0.13.17'` |
+| `apps/api/Dockerfile`（builder） | `FROM ghcr.io/astral-sh/uv:0.13.17-python3.12-trixie-slim` |
+| `.devcontainer/devcontainer.json` | `ghcr.io/va-h/devcontainers-features/uv:1` の `"version": "0.13.17"` |
+| `apps/api/pyproject.toml` | `[tool.uv]` の `required-version = "==0.13.17"` |
+
+**方針**
+
+- 固定する理由は、コードを変更していないのに、`uv` の新しいリリースでCIやビルドの挙動が変わることを防ぐため。`uv sync --frozen` は依存パッケージの版を固定するが、`uv` 自体の版は固定しない
+- `pyproject.toml` の `required-version` は、4か所の食い違いを検知するガード。CI・Dockerfile・devcontainerのどれかが違う版になると、`uv` コマンドが失敗する
+- `setup-uv` の `version-file`（`pyproject.toml` から版を読む方式）は使っていない。`version:` に直接指定している
+- 更新は手動。Dependabotは依存パッケージ（`uv.lock`）が対象で、`uv` 本体の版は更新しない
+
+**Dockerfile のベースイメージ**
+
+- builder は Astral の派生イメージ（Debian 13 trixie）を使う。Astralが現在公開している Debian 系の派生イメージは trixie 系のため、Bookworm 系のタグは使えない
+- final は `python:3.12-slim-trixie` とし、ディストリビューションを明示する。`python:3.12-slim` は固定されておらず、指す先のDebianが変わりうるため（2026-12-18時点では Debian 13 trixie を確認）
+- uv は builder にのみ存在し、final には含まれない
+
+**更新手順**
+
+1. 更新先のリリースノートで、破壊的変更がないか確認する
+2. Dockerfile のタグが存在することを確認する
+
+   ```bash
+   docker manifest inspect ghcr.io/astral-sh/uv:<新バージョン>-python3.12-trixie-slim > /dev/null && echo OK
+   ```
+
+3. 上の表の4か所を、同じ PR で同じバージョンに変更する
+4. 次を確認する
+   - `docker build -f apps/api/Dockerfile .` が成功し、ログの `uv --version` が新しい版になっている
+   - API の pytest が成功する
+   - API CI（staging）が成功する
+   - Codespaces を再ビルドして、`uv --version` が新しい版になっている
+5. production の確認は、`staging → main` のリリース後に行う
+
+**確認状況**
+
+| 項目 | 状態 |
+|---|---|
+| `uv:0.13.17-python3.12-trixie-slim` のタグの存在 | 確認済み（2026-12-18、`docker manifest inspect`） |
+| `python:3.12-slim` が Debian 13 trixie を指すこと | 確認済み（2026-12-18） |
+| CI の uv が 0.13.17 であること | 確認済み（固定前の `latest` が 0.13.17 に解決） |
+| `docker build` と起動 | 未確認 |
+| API の pytest | 未確認 |
+| API CI（staging） | 未確認 |
+| Codespaces の再ビルド後の `uv --version` | 未確認 |
+| Render（staging）でのビルド | 未確認 |
+| production のビルドと API CI（strict-mode） | 未確認（`staging → main` のリリース後） |
 
 ## 32. FastAPI の静的型チェックとLint
 
@@ -3093,11 +3148,14 @@ CIと同じコマンドです。
 
 Pyrightは `pyproject.toml` の `[tool.pyright]` にある `extraPaths = [".."]` でimportを解決します。ローカルで `PYTHONPATH` を設定する必要はありません。
 
+`required-version` により、`uv` が固定された版（現在は 0.13.17）でないと失敗する。ローカルや Codespaces で版が違う場合は、devcontainer を再ビルドするか、固定された版を入れ直す（31.6）。
+
 ### 設定
 
 - Ruff: `[tool.ruff.lint]` の `extend-select = ["B"]`（flake8-bugbear）を既定ルールに追加しています。
 - Pyright: `typeCheckingMode = "standard"`、`pythonVersion = "3.12"`。
 - 設定は `apps/api/pyproject.toml` にあります。
+- uv: `[tool.uv]` の `required-version = "==0.13.17"`。`uv` のバージョンが一致しないと、`uv run` などの `uv` コマンドが失敗する（31.6）。
 
 ### 失敗時の見方
 
