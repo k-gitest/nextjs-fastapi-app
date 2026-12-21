@@ -1,0 +1,39 @@
+paths:
+  .github/workflows/**/*.yml:
+    ignore:
+      # ubuntu-26.04 は GitHub-hosted runner として正式提供されているが、
+      # actionlint のラベル一覧が未対応のため誤って未知ラベルと判定される。
+      # actionlint が対応したら、この ignore を削除する。
+      - 'label "ubuntu-26\.04" is unknown'
+
+  # 以下は導入時点で存在していた ShellCheck 指摘の許容。
+  # ファイル単位のため、記載ファイル内の将来の同種指摘も検出されなくなる。
+  # 該当コードを修正したら、対応するパターンを削除すること。
+  .github/workflows/e2e-smoke-test-production.yml:
+    ignore:
+      # SC2016: bash -c のシングルクォート内で、変数を bash -c 側に展開させる意図的な書き方。
+      - 'shellcheck reported issue in this script: SC2016:'
+      - 'shellcheck reported issue in this script: SC2086:'
+      - 'shellcheck reported issue in this script: SC2129:'
+  .github/workflows/e2e-smoke-test-staging.yml:
+    ignore:
+      - 'shellcheck reported issue in this script: SC2016:'
+      - 'shellcheck reported issue in this script: SC2086:'
+      - 'shellcheck reported issue in this script: SC2129:'
+  .github/workflows/pr-check.yml:
+    ignore:
+      - 'shellcheck reported issue in this script: SC2086:'
+  .github/workflows/terraform-apply.yml:
+    ignore:
+      - 'shellcheck reported issue in this script: SC2086:'
+      - 'shellcheck reported issue in this script: SC2129:'
+  .github/workflows/terraform-plan.yml:
+    ignore:
+      - 'shellcheck reported issue in this script: SC2086:'
+      - 'shellcheck reported issue in this script: SC2129:'
+  .github/workflows/web-production.yml:
+    ignore:
+      - 'shellcheck reported issue in this script: SC2086:'
+  .github/workflows/web-staging.yml:
+    ignore:
+      - 'shellcheck reported issue in this script: SC2086:'

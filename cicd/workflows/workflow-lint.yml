@@ -1,0 +1,37 @@
+name: Workflow Lint
+
+on:
+  pull_request:
+    branches:
+      - main
+      - staging
+    paths:
+      - ".github/**"
+
+permissions:
+  contents: read # checkout のみ。secret は使わない
+
+jobs:
+  lint:
+    name: Lint GitHub Actions
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      # actionlint 1.7.12。更新時はバージョンと digest を同時に更新する (Runbook 34 参照)
+      - name: Run actionlint
+        run: |
+          docker run --rm -v "$PWD:/repo" --workdir /repo \
+            rhysd/actionlint:1.7.12@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667
+
+      # zizmor 1.33.1。更新時はバージョンと digest を同時に更新する (Runbook 34 参照)
+      - name: Run zizmor
+        if: ${{ !cancelled() }}
+        run: |
+          docker run --rm -v "$PWD:/repo" --workdir /repo \
+            ghcr.io/zizmorcore/zizmor:1.33.1@sha256:ecd3ffe6158de1322e05a044ed43749bee12b1dccb7e1a7859bc6ac4b2a1c516 \
+            --collect=workflows,actions --offline --no-progress .

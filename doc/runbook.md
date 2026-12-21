@@ -40,7 +40,7 @@
 31. [サードパーティActionのSHA固定と更新手順](#31-サードパーティactionのsha固定と更新手順)
 32. [FastAPIの静的型チェックとLint](#32-fastapi-の静的型チェックとlint)
 33. [API サービスのリージョン・ホストの付け替え](#33-api-サービスのリージョンホストの付け替え)
-34. [GitHub Actions の式の扱い（run: / script:）](#34-github-actions-の式の扱いrun--script)
+34. [GitHub Actions の式の扱いと Lint](#34-github-actions-の式の扱いと-lint)
 
 ---
 
@@ -3237,7 +3237,7 @@ Vector indexing のWebhookはHTTP 202を返した後にBackgroundTasksで処理�
  
 旧サービスがリージョンの制限で失敗していた場合、戻すと同じ失敗が再発する。
 
-## 34. GitHub Actions の式の扱い（run: / script:）
+## 34. GitHub Actions の式の扱いと Lint
 
 `run:` と `actions/github-script` の `script:` に `${{ }}` を直接埋め込まず、`env:` 経由で渡す。値は、シェルでは `"$VAR"`、`github-script` では `process.env.VAR` で参照する。`if:`、`with:`（`script:` を除く）、`env:`、`name:` などスクリプト本文以外の式は対象外。
 
@@ -3256,15 +3256,11 @@ grep -rn '\${{' .github/workflows .github/actions
 
 `run: |` や `script: |` のブロックの中に `${{` が残っていれば、`env:` 経由に直す。grep は行単位のため、ブロックの中かどうかは目視で確認する。
 
-必要に応じて、ローカルで actionlint を一度実行すると、構文やキーの位置の誤りも確認できる（CI には導入していない）。
+構文やキーの位置の誤りは、CI の `Workflow Lint`（34.3）が actionlint と zizmor で検査する。ローカルでの実行方法も 34.3 に記載する。
 
-```bash
-docker run --rm -v "$PWD:/repo" --workdir /repo rhysd/actionlint:latest -color <変更したworkflow>
-```
+導入時点で存在していた既存の指摘は、コードを修正せず、設定ファイルで許容している（34.3）。それ以外の指摘は、原則としてコードを修正する。修正しない合理的な理由がある場合に限り、34.3 の「新しい指摘が出たとき」に従って、理由と範囲を明記して除外する。
 
-既存の警告（`ubuntu-26.04` の runner label、`$GITHUB_STEP_SUMMARY` の SC2086、SC2129）は、`staging` と比べて差分がなければ対応しない。
-
-**`bash -c` に渡すスクリプトについて**: `timeout ... bash -c '... "$WEB_URL" ...'` のように、シングルクォートで渡したスクリプト内の `$VAR` は、外側のシェルでは展開されず、子の `bash` が環境変数として展開する。ステップの `env:` で設定した値は子プロセスに引き継がれるため、意図どおりに動作する。ShellCheck は SC2016 を出すが、対応しない。
+**`bash -c` に渡すスクリプトについて**: `timeout ... bash -c '... "$WEB_URL" ...'` のように、シングルクォートで渡したスクリプト内の `$VAR` は、外側のシェルでは展開されず、子の `bash` が環境変数として展開する。ステップの `env:` で設定した値は子プロセスに引き継がれるため、意図どおりに動作する。ShellCheck は SC2016 を出すが、コードは修正しない。CI では `.github/actionlint.yml` で許容している（34.3）。
 
 ### 34.2 変更後の検証
 
@@ -3273,6 +3269,7 @@ docker run --rm -v "$PWD:/repo" --workdir /repo rhysd/actionlint:latest -color <
 | 種類 | 対象の例 | 検証方法 |
 |---|---|---|
 | PR で動く workflow | `pr-check.yml`、`terraform-plan.yml`、`terraform-fmt.yml`、reusable の test | 変更したPR自身の CI と、マージ後の CI |
+| PR でのみ動く workflow | `workflow-lint.yml` | 変更した PR 自身の Checks のみ。`pull_request` でのみ起動し、マージ後の `push` では実行されない。`.github/**` を変更しない PR では起動しない（34.3） |
 | 手動実行の workflow | `terraform-plan-manual.yml`、`terraform-apply.yml`、`e2e-smoke-test-*.yml` | 変更ブランチを「Use workflow from」で選び、`workflow_dispatch` で実行（23.4） |
 | production 系 | production の apply、smoke | `staging → main` のリリース後に確認 |
 
@@ -3281,3 +3278,95 @@ docker run --rm -v "$PWD:/repo" --workdir /repo rhysd/actionlint:latest -color <
 - **条件付きのステップは、PR の CI で実行されない場合がある**。例: `terraform-plan.yml` の plan ジョブ（`terraform/**` の変更時のみ）、`terraform-fmt.yml` の Comment（fmt 失敗時のみ）、reusable test のカバレッジ閾値（`strict-mode: true` の production のみ）
 - **`terraform-apply.yml` の `Verify HCP run and workspace` は、変更ありの plan のときだけ実行される**。変更なしの plan → apply では通らないため、25.7 の手順（staging の使い捨てブランチで、リソースの追加と revert を plan → apply）で確認する
 - production に変更を入れて検証しない。production で確認できない経路は未検証として記録する
+
+### 34.3 GitHub Actions の Lint（actionlint / zizmor）
+
+`workflow-lint.yml`（`Workflow Lint`）が、`main` / `staging` 向けの PR で、`.github/**` の変更時に actionlint と zizmor を実行する。出力はログのみで、SARIF は使わない。失敗は PR の Checks で確認する。現在のプランでは Required Checks を利用できないため（「CI/CD ワークフロー名・job名について」参照）、失敗してもマージは止まらない。
+
+**使用するバージョン**
+
+workflow とこの表は、同じ値にする。image は、tag と digest を併記して固定する（`latest` は使わない）。
+
+| ツール | バージョン | digest |
+|---|---|---|
+| actionlint | 1.7.12 | `sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667` |
+| zizmor | 1.33.1 | `sha256:ecd3ffe6158de1322e05a044ed43749bee12b1dccb7e1a7859bc6ac4b2a1c516` |
+
+**ローカルでの実行**
+
+リポジトリのルートで、CI と同じ image を使う。設定ファイルは自動で読まれる。
+
+```bash
+docker run --rm -v "$PWD:/repo" --workdir /repo \
+  rhysd/actionlint:1.7.12@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667
+
+docker run --rm -v "$PWD:/repo" --workdir /repo \
+  ghcr.io/zizmorcore/zizmor:1.33.1@sha256:ecd3ffe6158de1322e05a044ed43749bee12b1dccb7e1a7859bc6ac4b2a1c516 \
+  --collect=workflows,actions --offline --no-progress .
+```
+
+- actionlint は、`.github/workflows` の workflow を検査する。composite action（`.github/actions/*`）の `steps:` は検査しない。zizmor は、両方を検査する。
+- zizmor は `--offline` で実行し、GitHub API のトークンを使わない。
+- 特定の workflow だけ確認する場合、actionlint はファイルパスを引数に渡す。
+
+**設定ファイル**
+
+| ファイル | 内容 |
+|---|---|
+| `.github/actionlint.yml` | `ubuntu-26.04` の未知ラベルの警告の除外。導入時点で存在していた ShellCheck 指摘（SC2016、SC2086、SC2129）の、ファイル単位の除外 |
+| `.github/zizmor.yml` | `unpinned-uses` のポリシー（`actions/*` は `ref-pin`、それ以外は `hash-pin`。31.1 と同じ方針）。導入時点で存在していた finding（`artipacked`、`secrets-inherit`、`self-repository`）の、ファイル単位の ignore |
+
+**導入時点の既存指摘の扱い**
+
+導入時に存在した指摘は、コードを変更せず、設定ファイルで許容している。ファイル単位の除外のため、**記載したファイル内に今後追加される同種の指摘も検出されない**。
+
+- `ubuntu-26.04`: GitHub-hosted runner として正式提供されているが、actionlint のラベル一覧が未対応のため、未知ラベルと判定される。actionlint が対応したら、除外を削除する。
+- SC2016: E2E の `Wait for services` の `bash -c` は、変数を子の `bash` に展開させる意図的な書き方で、修正しない（34.1）。
+- SC2086 / SC2129: 既存のスクリプトのリダイレクト先の引用符や、連続したリダイレクトの指摘。修正する場合は、`>> "$FILE"` への変更と、`{ ...; } >> "$FILE"` への構造変更が必要。
+- `artipacked`: checkout に `persist-credentials: false` がない。後続のステップが Git 認証を必要とする job があるため、個別に確認してから対応する。
+- `secrets-inherit`: reusable workflow に `secrets: inherit` で全 secret を渡している。呼び出し先が必要とする secret を確認し、明示的に渡す形への変更を検討する。
+- `self-repository`: `./.github/...` を `$/...` に置き換える提案。GitHub が公式に推奨する構文だが、runner 2.336.0 以上が必要。移行する場合は、自動修正（unsafe fix）に頼らず、移行後に実機で確認する。
+
+指摘を修正したら、対応するファイルを設定から削除する。
+
+**CI の基準と棚卸し**
+
+CI は、zizmor の標準 persona（`regular`）で実行する。次の実行は、追加調査と棚卸し用で、CI の合否基準には使わない。
+
+```bash
+docker run --rm -v "$PWD:/repo" --workdir /repo \
+  ghcr.io/zizmorcore/zizmor:1.33.1@sha256:ecd3ffe6158de1322e05a044ed43749bee12b1dccb7e1a7859bc6ac4b2a1c516 \
+  --collect=workflows,actions --offline --no-progress --persona=auditor --no-ignores .
+```
+
+導入時の棚卸しでは、次の指摘が追加で出た。いずれも CI の対象外で、対応していない。
+
+- `unpinned-images`（`postgres:17`）
+- `concurrency-limits`
+- `undocumented-permissions`
+- `secrets-outside-env`（`TF_API_TOKEN`）
+
+`template-injection` と `excessive-permissions` は検出されなかった。
+
+**新しい指摘が出たとき**
+
+原則として、コードを修正する。設定ファイルで除外するのは、修正しない合理的な理由がある場合（意図した書き方、ツール側が未対応など）に限る。除外する場合は、次を守る。
+
+- 設定ファイルのコメントに、理由と、除外を外せる条件を書く
+- 範囲を最小にする。zizmor は `ファイル名:行` まで絞れる。actionlint は、ファイルのパスとメッセージの正規表現で絞る
+- ファイル単位の除外は、そのファイルに今後追加される同種の指摘も隠す。必要な場合に限る
+
+**バージョンの更新手順**
+
+1. 更新先のリリースノートを確認する。
+2. tag を指定して `docker pull <image>:<version>` し、`docker inspect --format '{{index .RepoDigests 0}}' <image>:<version>` で digest を取得する。
+3. `workflow-lint.yml` と、この節の表・ローカル実行のコマンドを、バージョンと digest をセットで更新する。
+4. ローカルで両ツールを実行し、新しい指摘の有無を確認する。指摘が増えた場合は、34.3 の「新しい指摘が出たとき」に従う。
+5. 更新した PR の Checks で、`Workflow Lint` が成功することを確認する。
+
+**確認状況**
+
+| 項目 | 状態 | 根拠 |
+|---|---|---|
+| ローカルでのベースライン（actionlint 1.7.12 / zizmor 1.33.1） | 両方 exit 0 | 設定ファイル追加後の実行 |
+| `workflow-lint.yml` の CI 上での動作 | 確認済み | 導入 PR の Checks で成功（digest 固定の image の pull、設定ファイルの自動検出を含む） |
