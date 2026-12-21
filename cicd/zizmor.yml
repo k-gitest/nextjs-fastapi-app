@@ -1,0 +1,57 @@
+# zizmor 設定。CI とローカルで同じ設定を使う。
+rules:
+  unpinned-uses:
+    config:
+      policies:
+        # GitHub 公式 Action はメジャータグを許可し、それ以外は完全なコミット SHA を必須とする。
+        actions/*: ref-pin
+        "*": hash-pin
+
+  # 以下の3つは、導入時点で存在していた finding を一時的に許容している。
+  # ファイル単位の ignore のため、記載したファイル内に今後追加される同種の finding も検出されない。
+  # 該当 finding を解消したら、対応するファイルを ignore から削除すること。
+
+  # checkout に persist-credentials: false が未指定。
+  # 後続ステップが Git 認証を必要とする job があるため、個別に確認してから対応する。
+  artipacked:
+    ignore:
+      - e2e-smoke-test-production.yml
+      - e2e-smoke-test-staging.yml
+      - pr-check.yml
+      - reusable-api-test.yml
+      - reusable-web-test.yml
+      - reusable-worker-test.yml
+      - terraform-apply.yml
+      - terraform-fmt.yml
+      - terraform-plan-manual.yml
+      - terraform-plan.yml
+      - web-production.yml
+      - web-staging.yml
+
+  # reusable workflow に secrets: inherit で全 secret を渡している。
+  # 呼び出し先が実際に必要とする secret を確認し、明示的に渡す形への変更を検討する。
+  secrets-inherit:
+    ignore:
+      - api-production.yml
+      - api-staging.yml
+      - web-production.yml
+      - web-staging.yml
+      - worker-production.yml
+      - worker-staging.yml
+
+  # GitHub 公式の推奨構文 ($/...) への移行は別途実施する。
+  # 移行には runner 2.336.0 以上が必要。
+  # 自動修正 (unsafe fix) は適用せず、移行後に実機で動作を確認する。
+  self-repository:
+    ignore:
+      - api-production.yml
+      - api-staging.yml
+      - e2e-smoke-test-production.yml
+      - e2e-smoke-test-staging.yml
+      - reusable-api-test.yml
+      - reusable-web-test.yml
+      - reusable-worker-test.yml
+      - web-production.yml
+      - web-staging.yml
+      - worker-production.yml
+      - worker-staging.yml

@@ -65,9 +65,6 @@ jobs:
         with:
           working-directory: apps/api
 
-      - name: Check uv version
-        run: uv --version
-
       - name: Run Ruff
         run: uv run --frozen ruff check .
         working-directory: apps/api

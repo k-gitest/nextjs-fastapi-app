@@ -2780,6 +2780,18 @@ staging・production の web workflow の E2E は、認証つきテスト（`aut
   （`doc/runbook.md`「27. E2E の実行方針…」）と同じ考え方に基づく。ただしテスト専用アカウントの
   IDは認証情報の一部であり、Gitのメタデータとは性質が異なる
 
+## workflow の静的検査（Workflow Lint）
+
+`.github/` を変更する PR で、actionlint（構文・式・ShellCheck）と zizmor（セキュリティ）を実行する。
+バージョン、実行コマンド、設定、更新手順は [Runbook 34.3](doc/runbook.md#34-github-actions-の式の扱いと-lint) を参照。
+
+- **方式**: Docker イメージをタグと digest で固定する（`latest` は使わない）。ローカルと CI で同じ版を再現するためで、secret-scan が Gitleaks のバイナリを版と SHA256 で固定するのと同じ考え方。
+- **権限**: `contents: read` のみ。secret は使わず、zizmor は `--offline` で実行する。
+- **出力**: ログ出力のみ（SARIF は使わない）。private リポジトリで Code Scanning に送るには GitHub Code Security が必要なため。
+- **zizmor の persona**: CI は `regular`（既定）。`auditor` は棚卸しにだけ使う。
+- **既存の指摘**: 導入時点の指摘は、コードを直さず設定ファイルで許容している。そのファイルでは、将来同じ種類の指摘が出ても検出されない。新しい指摘は原則コードで直す。
+- **マージの扱い**: 現在のプランでは Required Checks を利用できないため、失敗してもマージは止まらない。
+
 ## 依存関係の脆弱性対応（Dependabot）
  
 `.github/dependabot.yml` とGitHubの設定で、依存関係の脆弱性を検知し、修正PRを受け取る。
