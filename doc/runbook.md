@@ -3314,7 +3314,7 @@ docker run --rm -v "$PWD:/repo" --workdir /repo \
 | ファイル | 内容 |
 |---|---|
 | `.github/actionlint.yml` | `ubuntu-26.04` の未知ラベルの警告の除外。導入時点で存在していた ShellCheck 指摘（SC2016、SC2086、SC2129）の、ファイル単位の除外 |
-| `.github/zizmor.yml` | `unpinned-uses` のポリシー（`actions/*` は `ref-pin`、それ以外は `hash-pin`。31.1 と同じ方針）。導入時点で存在していた finding（`artipacked`、`secrets-inherit`、`self-repository`）の、ファイル単位の ignore |
+| `.github/zizmor.yml` | `unpinned-uses` のポリシー（`actions/*` は `ref-pin`、それ以外は `hash-pin`。31.1 と同じ方針）。導入時点で存在していた finding（`secrets-inherit`、`self-repository`）の、ファイル単位の ignore |
 
 **導入時点の既存指摘の扱い**
 
@@ -3323,7 +3323,6 @@ docker run --rm -v "$PWD:/repo" --workdir /repo \
 - `ubuntu-26.04`: GitHub-hosted runner として正式提供されているが、actionlint のラベル一覧が未対応のため、未知ラベルと判定される。actionlint が対応したら、除外を削除する。
 - SC2016: E2E の `Wait for services` の `bash -c` は、変数を子の `bash` に展開させる意図的な書き方で、修正しない（34.1）。
 - SC2086 / SC2129: 既存のスクリプトのリダイレクト先の引用符や、連続したリダイレクトの指摘。修正する場合は、`>> "$FILE"` への変更と、`{ ...; } >> "$FILE"` への構造変更が必要。
-- `artipacked`: checkout に `persist-credentials: false` がない。後続のステップが Git 認証を必要とする job があるため、個別に確認してから対応する。
 - `secrets-inherit`: reusable workflow に `secrets: inherit` で全 secret を渡している。呼び出し先が必要とする secret を確認し、明示的に渡す形への変更を検討する。
 - `self-repository`: `./.github/...` を `$/...` に置き換える提案。GitHub が公式に推奨する構文だが、runner 2.336.0 以上が必要。移行する場合は、自動修正（unsafe fix）に頼らず、移行後に実機で確認する。
 
