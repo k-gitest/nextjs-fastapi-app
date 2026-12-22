@@ -44,6 +44,8 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@v5
+        with:
+          persist-credentials: false
 
       # ━━━ plan の取得と整合性確認（terraform apply より前。失敗したら適用しない） ━━━
 
