@@ -856,6 +856,7 @@ dotenv -e apps/worker/.env -- npx prisma studio --schema=packages/db/schema.pris
 - Terraform で `github_actions_environment_secret` 登録 → ワークフロー側は `secrets.XXX`
 - Terraform で `github_actions_environment_variable` 登録 → ワークフロー側は `vars.XXX`
 - リソース種別と参照方法が一致しているか確認する
+- reusable workflow の secret は、呼び出し側の `secrets:` に書いてあっても、その環境に登録がなければ空文字になる（エラーにならない）。確認の手順は「34.4」を参照する
 
 ### 11-3. アプリ起動失敗（webServer 起動 timeout）
 
@@ -3314,7 +3315,7 @@ docker run --rm -v "$PWD:/repo" --workdir /repo \
 | ファイル | 内容 |
 |---|---|
 | `.github/actionlint.yml` | `ubuntu-26.04` の未知ラベルの警告の除外。導入時点で存在していた ShellCheck 指摘（SC2016、SC2086、SC2129）の、ファイル単位の除外 |
-| `.github/zizmor.yml` | `unpinned-uses` のポリシー（`actions/*` は `ref-pin`、それ以外は `hash-pin`。31.1 と同じ方針）。導入時点で存在していた finding（`secrets-inherit`、`self-repository`）の、ファイル単位の ignore |
+| `.github/zizmor.yml` | `unpinned-uses` のポリシー（`actions/*` は `ref-pin`、それ以外は `hash-pin`。31.1 と同じ方針）。導入時点で存在していた finding（`self-repository`）の、ファイル単位の ignore |
 
 **導入時点の既存指摘の扱い**
 
@@ -3323,7 +3324,6 @@ docker run --rm -v "$PWD:/repo" --workdir /repo \
 - `ubuntu-26.04`: GitHub-hosted runner として正式提供されているが、actionlint のラベル一覧が未対応のため、未知ラベルと判定される。actionlint が対応したら、除外を削除する。
 - SC2016: E2E の `Wait for services` の `bash -c` は、変数を子の `bash` に展開させる意図的な書き方で、修正しない（34.1）。
 - SC2086 / SC2129: 既存のスクリプトのリダイレクト先の引用符や、連続したリダイレクトの指摘。修正する場合は、`>> "$FILE"` への変更と、`{ ...; } >> "$FILE"` への構造変更が必要。
-- `secrets-inherit`: reusable workflow に `secrets: inherit` で全 secret を渡している。呼び出し先が必要とする secret を確認し、明示的に渡す形への変更を検討する。
 - `self-repository`: `./.github/...` を `$/...` に置き換える提案。GitHub が公式に推奨する構文だが、runner 2.336.0 以上が必要。移行する場合は、自動修正（unsafe fix）に頼らず、移行後に実機で確認する。
 
 指摘を修正したら、対応するファイルを設定から削除する。
@@ -3369,3 +3369,31 @@ docker run --rm -v "$PWD:/repo" --workdir /repo \
 |---|---|---|
 | ローカルでのベースライン（actionlint 1.7.12 / zizmor 1.33.1） | 両方 exit 0 | 設定ファイル追加後の実行 |
 | `workflow-lint.yml` の CI 上での動作 | 確認済み | 導入 PR の Checks で成功（digest 固定の image の pull、設定ファイルの自動検出を含む） |
+
+### 34.4 reusable workflow に secret を追加するとき
+
+`reusable-{api,web,worker}-test.yml` は `secrets: inherit` を使わない。参照する secret だけを `on.workflow_call.secrets` に宣言し、呼び出し側（staging と production の各 workflow）が名前を指定して渡す。secret は Terraform が、環境ごとの Environment secret として登録する。設計の理由は README「reusable workflow への secret の渡し方」を参照。
+
+**追加の手順**
+
+1. `terraform/modules/github` に `github_actions_environment_secret` を追加し、staging と production の `terraform/envs/*/main.tf`（`module "github_secrets"`）で値を渡す。値の供給元が Workspace Variables の場合は、そちらにも登録する（README「外部SaaSのTerraform管理方針」）。apply して、各環境に登録する（「25. Terraform の plan / apply（手動運用）」参照）。
+2. reusable の `on.workflow_call.secrets` に、`required: true` で宣言する。
+3. 呼び出し側（staging と production の 2 ファイル）の `secrets:` に、`NAME: ${{ secrets.NAME }}` を追加する。
+4. 各環境で、値が渡っていることを確認する（下記）。
+
+**渡っていることの確認**
+
+- 呼び出し側の書き漏れは、`required: true` により、実行時のエラーになる（公式ドキュメントの定義。このリポジトリでは未検証）。
+- 書いてあっても、その環境に secret が登録されていない場合（Terraform の追加漏れ、名前の違い）は、エラーにならず空文字になる。`required: true` は、渡されているかだけを検査し、値が空かどうかは検査しない。
+- そのため、reusable の job に、確認用のステップを一時的に追加し、各環境で値が空でないことを確認する。値は出力せず、`set` / `MISSING` だけを出す。
+
+  ```yaml
+  - name: Verify secrets (temporary)
+    env:
+      NAME: ${{ secrets.NAME }}
+    run: |
+      if [ -n "$NAME" ]; then echo "NAME: set"; else echo "NAME: MISSING"; fi
+  ```
+
+- 確認後は、このステップを削除する。残すと、Secrets が渡されない Dependabot の PR で、`MISSING` が出続ける。
+- production では、変更を試して検証しない。`staging → main` のリリース PR の CI で確認する（34.2）。

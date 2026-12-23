@@ -14,6 +14,17 @@ on:
         required: false
         type: number
         default: 60
+    secrets:
+      AUTH0_SECRET:
+        required: true
+      AUTH0_ISSUER_BASE_URL:
+        required: true
+      AUTH0_CLIENT_ID:
+        required: true
+      AUTH0_CLIENT_SECRET:
+        required: true
+      INTERNAL_API_SECRET:
+        required: true
 
 permissions:
   contents: read

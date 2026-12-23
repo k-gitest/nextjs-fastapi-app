@@ -31,4 +31,5 @@ jobs:
     uses: ./.github/workflows/reusable-worker-test.yml
     with:
       environment: production
-    secrets: inherit
+    secrets:
+      QSTASH_TOKEN: ${{ secrets.QSTASH_TOKEN }}

@@ -14,6 +14,29 @@ on:
         required: false
         type: number
         default: 60
+    secrets:
+      MOTHERDUCK_TOKEN:
+        required: true
+      UPSTASH_VECTOR_REST_URL:
+        required: true
+      UPSTASH_VECTOR_REST_TOKEN:
+        required: true
+      UPSTASH_REDIS_REST_URL:
+        required: true
+      UPSTASH_REDIS_REST_TOKEN:
+        required: true
+      GEMINI_API_KEY:
+        required: true
+      RESEND_API_KEY:
+        required: true
+      QSTASH_TOKEN:
+        required: true
+      QSTASH_CURRENT_SIGNING_KEY:
+        required: true
+      QSTASH_NEXT_SIGNING_KEY:
+        required: true
+      INTERNAL_API_SECRET:
+        required: true
 
 permissions:
   contents: read
