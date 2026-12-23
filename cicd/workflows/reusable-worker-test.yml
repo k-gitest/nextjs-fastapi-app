@@ -6,6 +6,9 @@ on:
       environment:
         required: true
         type: string
+    secrets:
+      QSTASH_TOKEN:
+        required: true
 
 permissions:
   contents: read

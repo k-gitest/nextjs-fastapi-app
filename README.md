@@ -2472,6 +2472,17 @@ Docker runtime 起動時に実行する
 | `CLOUDFLARE_API_TOKEN`     | ✅ 使用      | ❌ 削除        | secrets |
 | `CLOUDFLARE_ACCOUNT_ID`    | ✅ 使用      | ❌ 削除        | vars    |
 
+### reusable workflow への secret の渡し方
+
+`reusable-{api,web,worker}-test.yml` は、`secrets: inherit` を使わない。参照する secret だけを `on.workflow_call.secrets` に宣言し、呼び出し側（staging と production の各 workflow）が名前を指定して渡す。
+
+- **理由**: 呼び出し先が使わない secret を渡さないため。reusable が必要とする secret が、宣言を見れば分かるため。
+- **登録**: secret は Terraform（`terraform/modules/github`）が、環境ごとの Environment secret として登録する。名前は全環境で共通で、値だけが異なる。reusable の job が `environment: ${{ inputs.environment }}` を持つため、Environment secret が参照される。
+- **宣言**: すべて `required: true` とする。呼び出し側の書き漏れが、実行時のエラーになる。
+- **限界**: `required: true` は、渡されているかだけを検査し、値が空かどうかは検査しない。その環境に secret が登録されていない場合は、エラーにならず空文字になる。
+
+追加手順は [Runbook 34.4](doc/runbook.md#34-github-actions-の式の扱いと-lint) を参照。
+
 ---
 
 ### CI / CD 責務分離（push = CI、Render 自動デプロイ = CD、Terraform Apply = インフラ適用）

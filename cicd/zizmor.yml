@@ -7,20 +7,9 @@ rules:
         actions/*: ref-pin
         "*": hash-pin
 
-  # 以下の2つは、導入時点で存在していた finding を一時的に許容している。
+  # 以下は、導入時点で存在していた finding を一時的に許容している。
   # ファイル単位の ignore のため、記載したファイル内に今後追加される同種の finding も検出されない。
   # 該当 finding を解消したら、対応するファイルを ignore から削除すること。
-
-  # reusable workflow に secrets: inherit で全 secret を渡している。
-  # 呼び出し先が実際に必要とする secret を確認し、明示的に渡す形への変更を検討する。
-  secrets-inherit:
-    ignore:
-      - api-production.yml
-      - api-staging.yml
-      - web-production.yml
-      - web-staging.yml
-      - worker-production.yml
-      - worker-staging.yml
 
   # GitHub 公式の推奨構文 ($/...) への移行は別途実施する。
   # 移行には runner 2.336.0 以上が必要。
