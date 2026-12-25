@@ -25,25 +25,32 @@ jobs:
       
       - name: Validate commit messages
         env:
-          BASE_REF: ${{ github.base_ref }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           echo "Checking commit messages format..."
           
           # Get all commits in this PR
-          COMMITS=$(git log --format=%s "origin/${BASE_REF}..${HEAD_SHA}")
+          COMMITS=$(git log --format=%s "${BASE_SHA}..${HEAD_SHA}")
+
+          # 検査範囲にコミットがない場合は、空行を不正なメッセージとして扱わないよう、
+          # 検査対象なしとして成功終了する
+          if [ -z "$COMMITS" ]; then
+            echo "✅ No commits to check in ${BASE_SHA}..${HEAD_SHA}"
+            exit 0
+          fi
           
           # Check each commit
           echo "$COMMITS" | while read -r message; do
             # マージコミットはスキップ
             if echo "$message" | grep -qE '^Merge (pull request|branch)'; then
-              echo "⏭️  Skipping merge commit: $message"
+              echo "⏩ Skipping merge commit: $message"
               continue
             fi
 
             # リリースコミットはスキップ（GitHubのPR番号付きマージコミットも許容）
             if echo "$message" | grep -qE '^release: v[0-9]+\.[0-9]+\.[0-9]+( \(#[0-9]+\))?$'; then
-              echo "⏭️  Skipping release commit: $message"
+              echo "⏩ Skipping release commit: $message"
               continue
             fi
 
