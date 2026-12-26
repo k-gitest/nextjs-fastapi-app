@@ -2034,9 +2034,8 @@ CIとの比較が必要な場合は、`npm run build && npm run start` の本番
 過去の失敗でcleanupが完了していない場合、テストが作成したデータが残っていることが
 ある。画面表示やテスト結果にデータ残存が影響している可能性がある場合は確認する。
 
-Album系specのcleanupは、`cleanup` fixture（`tests/test-utils/e2e-cleanup.ts`）が
-テスト終了後にAPI経由で行う。cleanupが失敗してもテストは失敗にならないため、
-データを調べる前に、失敗の記録を確認する。
+Album・未所属Image・Todo（作成・編集テスト）のcleanupは、`cleanup` fixture
+（`tests/test-utils/e2e-cleanup.ts`）がテスト終了後にAPI経由で行う。cleanupが失敗してもテストは失敗にならないため、データを調べる前に、失敗の記録を確認する。
 
 - ターミナル: `[e2e-cleanup]` で始まる行（`list` / `dot` のどちらでも出る）。
   例: `npx playwright test <テスト名> 2>&1 | grep e2e-cleanup`

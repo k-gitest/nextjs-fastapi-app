@@ -1,4 +1,4 @@
-import { test, expect } from "@playwright/test";
+import { test, expect } from "../test-utils/e2e-cleanup";
 
 // ワークフローから渡される SMOKE_PREFIX（デフォルト: "smoke-"）
 // "smoke-${github.run_id}-" を受け取ることで並行実行時の衝突を防ぐ
@@ -19,8 +19,9 @@ test.describe("Todoページ (認証済み)", () => {
 
   // @smoke: UI・CRUD の基本動作確認 + Outbox チェーンの起点となる操作
   // smoke テスト後に check-outbox.ts がこの操作で生成された outbox_events を確認する
-  test("Todoの新規作成フロー @smoke", async ({ page }) => {
+  test("Todoの新規作成フロー @smoke", async ({ page, cleanup }) => {
     const todoTitle = `${SMOKE_PREFIX}test-todo-${Date.now()}`;
+    cleanup.trackTodo(todoTitle);
 
     // Todo作成フォームを開く
     await page.getByRole("button", { name: /新規タスク追加/i }).click();
@@ -35,9 +36,11 @@ test.describe("Todoページ (認証済み)", () => {
     await expect(page.getByText(todoTitle)).toBeVisible();
   });
 
-  test("Todoの編集フロー @smoke", async ({ page }) => {
+  test("Todoの編集フロー @smoke", async ({ page, cleanup }) => {
     const originalTitle = `${SMOKE_PREFIX}edit-${Date.now()}`;
     const updatedTitle = `${SMOKE_PREFIX}edited-${Date.now()}`;
+    cleanup.trackTodo(originalTitle);
+    cleanup.trackTodo(updatedTitle);
 
     // 編集対象のTodoを作成
     await page.getByRole("button", { name: /新規タスク追加|追加|Add/i }).click();

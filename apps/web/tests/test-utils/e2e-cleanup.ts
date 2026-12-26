@@ -1,7 +1,7 @@
 import { test as base, expect } from "@playwright/test";
 
 /**
- * Album系E2Eのテストデータcleanupを担うfixture。
+ * Album・Todo系E2Eのテストデータcleanupを担うfixture。
  *
  * テスト本体の`finally`ではなくfixtureのteardownで実行することで、
  * - 本体が失敗・timeoutした後もcleanupが実行される
@@ -17,6 +17,9 @@ import { test as base, expect } from "@playwright/test";
  * - Albumは「作成する前に」`trackAlbum(name)`で名前を登録する。teardownで
  *   `GET /api/albums`から名前でIDを解決して削除するため、作成直後にテストが
  *   落ちた場合も取りこぼさない。名前が変わるテスト（rename）は両方の名前を登録する。
+ * - Todoは「作成する前に」`trackTodo(title)`でタイトルを登録する。teardownで
+ *   `GET /api/todos`からタイトルでIDを解決して削除する。タイトルが変わるテストは
+ *   変更前・変更後の両方を登録する。
  * - Album配下のImageはAlbum削除と同時に削除されるため、登録不要。
  *   未所属のまま残りうるImageだけ`trackImage(id)`で登録する。
  *   Albumへ移動できたImageは`untrackImage(id)`で外してよい。
@@ -26,6 +29,7 @@ import { test as base, expect } from "@playwright/test";
  */
 export type CleanupRegistry = {
   trackAlbum: (name: string) => void;
+  trackTodo: (title: string) => void;
   trackImage: (id: string) => void;
   untrackImage: (id: string) => void;
 };
@@ -39,11 +43,15 @@ export const test = base.extend<{ cleanup: CleanupRegistry }>({
   cleanup: [
     async ({ page }, use, testInfo) => {
       const albumNames = new Set<string>();
+      const todoTitles = new Set<string>();
       const imageIds = new Set<string>();
 
       await use({
         trackAlbum: (name) => {
           albumNames.add(name);
+        },
+        trackTodo: (title) => {
+          todoTitles.add(title);
         },
         trackImage: (id) => {
           imageIds.add(id);
@@ -98,6 +106,33 @@ export const test = base.extend<{ cleanup: CleanupRegistry }>({
         // 名前が複数登録されていても、同一Albumへのリクエストは1回にまとめる。
         for (const id of albumIds) {
           await deleteResource(`/api/albums/${id}`, "Album");
+        }
+      }
+
+      if (todoTitles.size > 0) {
+        const todoIds = new Set<string>();
+        try {
+          const res = await page.request.get("/api/todos", {
+            timeout: CLEANUP_REQUEST_TIMEOUT_MS,
+          });
+          if (res.ok()) {
+            const todos: Array<{ id: string; todo_title: string }> = await res.json();
+            for (const todo of todos) {
+              if (todoTitles.has(todo.todo_title)) todoIds.add(todo.id);
+            }
+          } else {
+            failures.push(
+              `Todo一覧の取得に失敗したためTodoを削除できません: GET /api/todos -> ${res.status()}`,
+            );
+          }
+        } catch (error) {
+          failures.push(
+            `Todo一覧の取得に失敗したためTodoを削除できません: ${String(error)}`,
+          );
+        }
+
+        for (const id of todoIds) {
+          await deleteResource(`/api/todos/${id}`, "Todo");
         }
       }
 
