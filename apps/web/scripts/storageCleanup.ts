@@ -6,11 +6,13 @@
  * Worker統合前からの暫定運用スクリプト。実行場所をapps/webとしているのは、
  * B2クライアント（lib/b2.ts）がweb専用実装であるため。
  *
- * --dry-run: pendingタスクを一覧表示するだけ。B2への破壊的操作は一切行わない。
+ * --dry-run: pendingとprocessingのタスクを一覧表示するだけ。B2への破壊的操作は一切行わない。
+ *            processingは、lockedAtと経過時間も表示する。
  * --run    : pendingタスクを取得し、実際にdeleteB2Objectを再試行する。
  *
- * 取得条件は status="pending" のみ（nextRetryAtはWorker側のバックオフ制御用の
+ * --runの取得条件は status="pending" のみ（nextRetryAtはWorker側のバックオフ制御用の
  * フィールドであり、この手動スクリプトでは条件に使わない）。
+ * 残ったprocessingは、--runではなくWorkerがロック期限の経過後に回収する。
  *
  * 実行方法:
  *   npx tsx apps/web/scripts/storageCleanup.ts --dry-run
@@ -29,7 +31,7 @@
  * 必ずWorkerを停止した状態（Renderサービスの一時停止、またはローカルWorkerプロセスの
  * 停止）で実行すること。
  *
- * --dry-run はpendingタスクの確認用途のため、Worker稼働中でも引き続き使用可能。
+ * --dry-run は確認用途のため、Worker稼働中でも引き続き使用可能。
  */
 import path from "node:path";
 import { loadEnvConfig } from "@next/env";
@@ -62,6 +64,12 @@ const printEnvironmentInfo = (): void => {
   console.log("========================================");
 };
 
+const formatLockedAt = (lockedAt: Date | null): string => {
+  if (!lockedAt) return "(none)";
+  const elapsedSeconds = Math.floor((Date.now() - lockedAt.getTime()) / 1000);
+  return `${lockedAt.toISOString()} (${elapsedSeconds}秒経過)`;
+};
+
 const formatTask = (task: {
   id: string;
   storageKey: string;
@@ -71,6 +79,7 @@ const formatTask = (task: {
   lastError: string | null;
   createdAt: Date;
   lastAttemptAt: Date | null;
+  lockedAt: Date | null;
 }): string => {
   return [
     `id           : ${task.id}`,
@@ -81,6 +90,7 @@ const formatTask = (task: {
     `lastError    : ${task.lastError ?? "(none)"}`,
     `createdAt    : ${task.createdAt.toISOString()}`,
     `lastAttemptAt: ${task.lastAttemptAt?.toISOString() ?? "(none)"}`,
+    `lockedAt     : ${formatLockedAt(task.lockedAt)}`,
   ].join("\n");
 };
 
@@ -89,7 +99,7 @@ async function runDryRun(): Promise<void> {
   printEnvironmentInfo();
 
   const tasks = await prisma.storageCleanupTask.findMany({
-    where: { status: "pending" },
+    where: { status: { in: ["pending", "processing"] } },
     orderBy: { createdAt: "asc" },
     take: DEFAULT_BATCH_SIZE,
   });
@@ -122,38 +132,70 @@ async function runCleanup(): Promise<void> {
 
   let resolvedCount = 0;
   let failedCount = 0;
+  let updateFailedCount = 0;
+  let recordFailedCount = 0;
 
   for (const task of tasks) {
+    // B2削除の失敗と、削除後のDB更新の失敗は分けて扱う
     try {
       await deleteB2Object(task.storageKey);
+    } catch (error) {
+      const errorMessage = error instanceof Error ? error.message : String(error);
+      failedCount++;
+      console.error(`[failed]   ${task.storageKey}: ${errorMessage}`);
+
+      // 失敗の記録に失敗しても、後続のタスクは処理する
+      try {
+        await prisma.storageCleanupTask.update({
+          where: { id: task.id },
+          data: {
+            retryCount: { increment: 1 },
+            lastError: errorMessage,
+            lastAttemptAt: new Date(),
+          },
+        });
+      } catch (updateError) {
+        const updateErrorMessage =
+          updateError instanceof Error ? updateError.message : String(updateError);
+        recordFailedCount++;
+        console.error(
+          `[record-failed] ${task.storageKey} (id=${task.id}): B2削除に失敗し、失敗の記録にも失敗: ${updateErrorMessage}`,
+        );
+      }
+      continue;
+    }
+
+    try {
       await prisma.storageCleanupTask.update({
         where: { id: task.id },
         data: {
           status: "resolved",
           resolvedAt: new Date(),
           lastAttemptAt: new Date(),
+          lockedAt: null,
         },
       });
       resolvedCount++;
       console.log(`[resolved] ${task.storageKey}`);
     } catch (error) {
+      // B2の削除は成功しているため、retryCountは増やさない
       const errorMessage = error instanceof Error ? error.message : String(error);
-      await prisma.storageCleanupTask.update({
-        where: { id: task.id },
-        data: {
-          retryCount: { increment: 1 },
-          lastError: errorMessage,
-          lastAttemptAt: new Date(),
-        },
-      });
-      failedCount++;
-      console.error(`[failed]   ${task.storageKey}: ${errorMessage}`);
+      updateFailedCount++;
+      console.error(
+        `[update-failed] ${task.storageKey} (id=${task.id}): B2削除は成功、DB更新に失敗: ${errorMessage}`,
+      );
     }
   }
 
   console.log("========================================");
-  console.log(`完了: resolved=${resolvedCount}, failed=${failedCount}`);
+  console.log(
+    `完了: resolved=${resolvedCount}, failed=${failedCount}, update-failed=${updateFailedCount}, record-failed=${recordFailedCount}`,
+  );
   console.log("========================================");
+
+  if (updateFailedCount > 0 || recordFailedCount > 0) {
+    process.exitCode = 1;
+  }
 }
 
 async function main() {

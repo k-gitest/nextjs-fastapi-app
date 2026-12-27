@@ -1,14 +1,24 @@
 import { PrismaClient, type StorageCleanupTask } from "@repo/db";
-import { deleteB2Object } from "./lib/b2";
+import { B2_REQUEST_TIMEOUT_MS, deleteB2Object } from "./lib/b2";
 import { logger } from "./utils/logger";
 import { STORAGE_CLEANUP_MAX_RETRIES } from "./config";
 import * as Sentry from "@sentry/node";
 
 const CLAIM_BATCH_SIZE = 10;
+// lockedAtがこの時間より古いタスクは、処理が止まったとみなして再claimする。
+// claimした分は直列に処理するため、全件がB2のタイムアウトまで待っても
+// 超えない時間に、DB更新などの余裕を加える。
+const LOCK_TIMEOUT_MARGIN_MS = 30_000;
+const LOCK_TIMEOUT_MS =
+  CLAIM_BATCH_SIZE * B2_REQUEST_TIMEOUT_MS + LOCK_TIMEOUT_MARGIN_MS;
 // 指数バックオフ + ジッター（Outboxの考え方を踏襲するが、
 // StorageCleanupは単純な外部I/O再試行のため独自の定数を持つ）
 const BASE_DELAY_MS = 5_000; // 初回リトライ: 5秒
 const MAX_DELAY_MS = 10 * 60 * 1000; // 上限: 10分
+
+type ClaimedStorageCleanupTask = StorageCleanupTask & {
+  previousStatus: StorageCleanupTask["status"];
+};
 
 /**
  * StorageCleanupTaskの原子的claim。
@@ -24,38 +34,57 @@ const MAX_DELAY_MS = 10 * 60 * 1000; // 上限: 10分
  * このclaimロジックを使わない独立した実装のため、Worker稼働中は
  * 通常使用しない運用ルールとする（詳細はstorageCleanup.tsのコメント参照）。
  *
- * ロック期限（5分）はワーカーのstale lock回収のため。既存worker.tsの
- * stale lock観測クエリと同じくリテラルのINTERVALで固定する（$queryRawの
- * タグ付きテンプレートはINTERVAL句内の変数展開に対応しないため）。
+ * claimの対象は次の2つ。
+ *   - 実行時刻（nextRetryAt）を過ぎたpending
+ *   - lockedAtがLOCK_TIMEOUT_MSより古いprocessing（停止などで残ったもの）。
+ *     nextRetryAtは条件にしない。lockedAtがNULLの行は対象外。
+ * B2のDeleteObjectは存在しないキーでも成功するため、再実行できる。
+ * 再claimではretryCountを増やさない（B2削除の失敗とは数えない）。
+ *
+ * UPDATEのRETURNINGは更新後の値しか返さないため、行ロックを取るCTEで
+ * 更新前のstatus（previousStatus）も取得する。
  */
 export async function claimStorageCleanupTasks(
   prisma: PrismaClient,
-): Promise<StorageCleanupTask[]> {
-  return prisma.$queryRaw<StorageCleanupTask[]>`
-    UPDATE "StorageCleanupTask"
-    SET status = 'processing',
-        "lockedAt" = NOW()
-    WHERE id IN (
-      SELECT id FROM "StorageCleanupTask"
-      WHERE status = 'pending'
-        AND "nextRetryAt" <= NOW()
-        AND ("lockedAt" IS NULL OR "lockedAt" < NOW() - INTERVAL '5 minutes')
+): Promise<ClaimedStorageCleanupTask[]> {
+  return prisma.$queryRaw<ClaimedStorageCleanupTask[]>`
+    WITH target AS (
+      SELECT id, status AS "previousStatus"
+      FROM "StorageCleanupTask"
+      WHERE (
+          status = 'pending'
+          AND "nextRetryAt" <= NOW()
+          AND (
+            "lockedAt" IS NULL
+            OR "lockedAt" < NOW() - ${LOCK_TIMEOUT_MS} * INTERVAL '1 millisecond'
+          )
+        )
+        OR (
+          status = 'processing'
+          AND "lockedAt" < NOW() - ${LOCK_TIMEOUT_MS} * INTERVAL '1 millisecond'
+        )
       ORDER BY "createdAt" ASC
       LIMIT ${CLAIM_BATCH_SIZE}
       FOR UPDATE SKIP LOCKED
     )
+    UPDATE "StorageCleanupTask" AS task
+    SET status = 'processing',
+        "lockedAt" = NOW()
+    FROM target
+    WHERE task.id = target.id
     RETURNING
-      id,
-      "storageKey",
-      reason,
-      status,
-      "retryCount",
-      "nextRetryAt",
-      "lockedAt",
-      "lastError",
-      "createdAt",
-      "lastAttemptAt",
-      "resolvedAt"
+      task.id,
+      task."storageKey",
+      task.reason,
+      task.status,
+      task."retryCount",
+      task."nextRetryAt",
+      task."lockedAt",
+      task."lastError",
+      task."createdAt",
+      task."lastAttemptAt",
+      task."resolvedAt",
+      target."previousStatus"
   `;
 }
 
@@ -69,6 +98,10 @@ export async function claimStorageCleanupTasks(
  *   retryCountがSTORAGE_CLEANUP_MAX_RETRIESに達したらfailedへ遷移し、Sentryで通知する
  *   （failed = 自動リトライ上限に達し、Workerの自動処理対象から外れた状態。
  *    以降は手動調査・手動再実行の対象になる）。
+ *
+ * B2削除に成功した後のDB更新の失敗は、削除の失敗とは扱わない
+ * （retryCountを増やさず、processingのまま残して例外を投げる。
+ *  ロック期限を過ぎると再claimされる）。
  */
 export async function processStorageCleanupTask(
   prisma: PrismaClient,
@@ -76,19 +109,6 @@ export async function processStorageCleanupTask(
 ): Promise<void> {
   try {
     await deleteB2Object(task.storageKey);
-    await prisma.storageCleanupTask.update({
-      where: { id: task.id },
-      data: {
-        status: "resolved",
-        resolvedAt: new Date(),
-        lastAttemptAt: new Date(),
-        lockedAt: null,
-      },
-    });
-    logger.info("storage_cleanup_resolved", {
-      storage_cleanup_task_id: task.id,
-      reason: task.reason,
-    });
   } catch (error) {
     const errorMessage = error instanceof Error ? error.message : String(error);
     const nextRetryCount = task.retryCount + 1;
@@ -154,9 +174,40 @@ export async function processStorageCleanupTask(
         error: errorMessage,
       });
     }
+    return;
   }
+
+  try {
+    await prisma.storageCleanupTask.update({
+      where: { id: task.id },
+      data: {
+        status: "resolved",
+        resolvedAt: new Date(),
+        lastAttemptAt: new Date(),
+        lockedAt: null,
+      },
+    });
+  } catch (error) {
+    logger.error("storage_cleanup_resolve_update_failed", {
+      storage_cleanup_task_id: task.id,
+      reason: task.reason,
+      error: error instanceof Error ? error.message : String(error),
+    });
+    throw error;
+  }
+
+  logger.info("storage_cleanup_resolved", {
+    storage_cleanup_task_id: task.id,
+    reason: task.reason,
+  });
 }
 
+/**
+ * 1回分のclaimと処理。
+ *
+ * 1件で例外が起きても、claim済みの残りは処理を続ける。最後にまとめて投げ、
+ * 呼び出し元（storageCleanupWorker.ts）のCron Monitorに失敗として記録させる。
+ */
 export async function runStorageCleanupOnce(prisma: PrismaClient): Promise<void> {
   const tasks = await claimStorageCleanupTasks(prisma);
 
@@ -165,7 +216,36 @@ export async function runStorageCleanupOnce(prisma: PrismaClient): Promise<void>
     return;
   }
 
+  // 処理の途中で再び停止しても記録が残るように、処理を始める前にまとめて出す
   for (const task of tasks) {
-    await processStorageCleanupTask(prisma, task);
+    if (task.previousStatus === "processing") {
+      logger.warn("storage_cleanup_stale_processing_reclaimed", {
+        storage_cleanup_task_id: task.id,
+        reason: task.reason,
+        retry_count: task.retryCount,
+      });
+    }
+  }
+
+  const failures: string[] = [];
+
+  for (const task of tasks) {
+    try {
+      await processStorageCleanupTask(prisma, task);
+    } catch (error) {
+      const errorMessage = error instanceof Error ? error.message : String(error);
+      failures.push(`${task.id}: ${errorMessage}`);
+      logger.error("storage_cleanup_task_processing_error", {
+        storage_cleanup_task_id: task.id,
+        reason: task.reason,
+        error: errorMessage,
+      });
+    }
+  }
+
+  if (failures.length > 0) {
+    throw new Error(
+      `StorageCleanupTask processing failed (${failures.length}/${tasks.length}): ${failures.join("; ")}`,
+    );
   }
 }

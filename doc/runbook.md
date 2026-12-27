@@ -1770,7 +1770,7 @@ DLQ遷移時のSentry送信処理）の実装次第であり、本Issueのコー
 B2オブジェクト（`image_create_failed`）のGC対象）の確認・手動回収手順。設計思想は
 README.md の「GC（孤立B2オブジェクトの検知・回収）」セクションを参照。
 
-**通常運用**: Worker（`apps/worker`）が`STORAGE_CLEANUP_INTERVAL_MINUTES`（デフォルト5分）間隔で自動回収する。手動スクリプトの出番は基本的にない。
+**通常運用**: Worker（`apps/worker`）が`STORAGE_CLEANUP_INTERVAL_MINUTES`（デフォルト1分）間隔で自動回収する。手動スクリプトの出番は基本的にない。
 
 ### Dry Run（確認のみ・Worker稼働中でも実行可）
 
@@ -1778,7 +1778,24 @@ README.md の「GC（孤立B2オブジェクトの検知・回収）」セクシ
 npx tsx apps/web/scripts/storageCleanup.ts --dry-run
 ```
 
-pendingタスクの一覧（storageKey・reason・retryCount・lastError等）を表示するのみ。B2への操作は行わない。
+`pending`と`processing`のタスクの一覧（storageKey・reason・retryCount・lockedAtと経過秒数・lastError等）を表示するのみ。B2への操作は行わない。
+
+### `processing`のまま残ったタスク
+
+`lockedAt`が130秒（claim件数10件 × B2削除のタイムアウト10秒 ＋ 30秒）より前の`processing`は、Workerが次の定期実行で自動的に再取得する。通常は手動の対応は不要である。`retryCount`は増えない。
+
+| ログ | 意味・対応 |
+|---|---|
+| `storage_cleanup_stale_processing_reclaimed` | 残っていたタスクを回収した。直前のログとSentryで、残った原因（Workerの停止・DB更新の失敗）を確認する。同じ`storage_cleanup_task_id`が繰り返し出る場合は、そのタスクの処理中にプロセスが停止している可能性がある |
+| `storage_cleanup_resolve_update_failed` | B2削除は成功したが、`resolved`への更新に失敗した。DBへの接続を確認する。タスクは期限後に回収され、再実行される（B2削除は存在しないキーでも成功する） |
+| `storage_cleanup_task_processing_error` | タスクの処理が例外で終わった（後続のタスクは処理を続ける）。`error`の内容を確認する。`resolved`への更新失敗では、上のログと両方が出る |
+
+回収されない場合は、次を確認する。
+
+- Workerが稼働しているか（Freeプランはスピンダウンする）
+- `lockedAt`がNULLでないか。NULLの`processing`は自動では回収しない。原因を調査したうえで、Prisma Studioで`status`を`pending`に戻す
+
+`--run`は`processing`を対象にしない。
 
 ### 緊急時の手動回収（要Worker停止）
 
@@ -1797,7 +1814,11 @@ npx tsx apps/web/scripts/storageCleanup.ts --dry-run
 # Step 3: 手動回収実行
 npx tsx apps/web/scripts/storageCleanup.ts --run
 
-# Step 4: 結果確認（resolved件数・failed件数をコンソール出力で確認）
+# Step 4: 結果確認（resolved・failed・update-failed・record-failedの件数をコンソール出力で確認）
+# update-failedは、B2削除は成功したがDB更新に失敗したタスク（終了コード1）。
+# retryCountは増えずpendingのまま残るため、DBの接続を確認してから再実行する
+# record-failedは、B2削除に失敗し、その記録（retryCount・lastError）の更新にも失敗したタスク
+# （終了コード1。failedの件数にも含まれる）。DBの接続を確認してから再実行する
 
 # Step 5: Workerを再開
 docker compose start worker
