@@ -1752,7 +1752,7 @@ Prisma型ベースの合成型であり、`todoService.getTodos`が`{ ...ti.imag
 
 `apps/worker`が`StorageCleanupTask`を定期的にポーリングし、B2オブジェクトの削除を再試行する。既存のOutbox Worker（`outbox_events`）と同じ`FOR UPDATE SKIP LOCKED`による原子的claimパターンを踏襲し、複数Workerインスタンス間の二重処理を防ぐ。
 
-StorageCleanupTask (status=pending, nextRetryAt<=now)
+StorageCleanupTask (status=pending かつ nextRetryAt<=now、または status=processing かつ lockedAt が期限切れ)
 ↓ claim（$queryRawによるUPDATE ... FOR UPDATE SKIP LOCKED）
 status=processing
 ↓
@@ -1762,7 +1762,19 @@ B2 DeleteObject再試行
 ├─ retryCount < MAX → status=pending, nextRetryAt更新（指数バックオフ）
 └─ retryCount >= MAX → status=failed + Sentry通知
 
-リトライ方針はOutboxより簡略化している。B2 DeleteObjectは単純な外部I/Oであり、PermanentError/TransientErrorの区分やDLQ相当の仕組みは導入していない。`STORAGE_CLEANUP_MAX_RETRIES`（デフォルト8）に達した`StorageCleanupTask`は`failed`となり、Sentryで通知した上で手動調査・手動再実行の対象とする。実行間隔は`STORAGE_CLEANUP_INTERVAL_MINUTES`（デフォルト5分）。
+リトライ方針はOutboxより簡略化している。B2 DeleteObjectは単純な外部I/Oであり、PermanentError/TransientErrorの区分やDLQ相当の仕組みは導入していない。`STORAGE_CLEANUP_MAX_RETRIES`（デフォルト8）に達した`StorageCleanupTask`は`failed`となり、Sentryで通知した上で手動調査・手動再実行の対象とする。実行間隔は`STORAGE_CLEANUP_INTERVAL_MINUTES`（デフォルト1分）。
+
+**`processing`のまま残ったタスクの回収**
+
+Workerの停止やDB更新の失敗で`processing`のまま残ったタスクは、`lockedAt`が130秒より前になると、次の定期実行のclaimで再取得する。起動時専用の回収処理は設けていない。
+
+- 期限の130秒は、1回のclaim件数（10件）× B2削除のタイムアウト（10秒）＋余裕（30秒）。claimしたタスクは直列に処理し、`lockedAt`は更新しないため、バッチの最後のタスクまで含めた時間から決めている
+- 回収では`retryCount`を増やさない。回収したタスクは、警告ログ`storage_cleanup_stale_processing_reclaimed`（`storage_cleanup_task_id`）で追跡する。同じIDが繰り返し出る場合は、そのタスクの処理中にプロセスが停止している可能性がある
+- `lockedAt`がNULLの`processing`は回収しない
+- B2の`DeleteObject`は存在しないキーでも成功するため、再実行しても安全である
+- B2削除の成功後にDB更新が失敗した場合は、B2削除の失敗とは区別し、`retryCount`を増やさずに`storage_cleanup_resolve_update_failed`を出す。タスクは`processing`のまま残り、期限後に回収される
+- 1件で例外が起きても、claim済みの後続タスクは処理を続ける。バッチの終了後に例外をまとめて送出し、Sentry Cron Monitorに失敗として記録する
+- claimの後の状態更新は、`lockedAt`の一致を条件にしていない。期限を超えて停止していた古いインスタンスが再開した場合は、回収後の状態を上書きしうる
 
 **Taskの発生源**
 
@@ -1802,7 +1814,7 @@ Sentryは監視・調査用途に限定し、GCの一次データソースとし
 
 **手動運用スクリプト**
 
-Worker統合前の暫定運用として、`apps/web/scripts/storageCleanup.ts`（`--dry-run` / `--run`）を用意している。Worker稼働後、`--run`は緊急時専用（Worker停止が前提）。詳細な運用手順はrunbook.md「StorageCleanupTask 手動運用」を参照。
+Worker統合前の暫定運用として、`apps/web/scripts/storageCleanup.ts`（`--dry-run` / `--run`）を用意している。Worker稼働後、`--run`は緊急時専用（Worker停止が前提）。`--dry-run`は`pending`と`processing`を、`lockedAt`と経過秒数を付けて表示する。`--run`の対象は`pending`のみ。詳細な運用手順はrunbook.md「StorageCleanupTask 手動運用」を参照。
 
 ---
 

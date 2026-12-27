@@ -34,9 +34,10 @@ const b2Client = new S3Client({
  * SDKの既定ではタイムアウトがなく、B2が応答しないと、呼び出し元の直列処理
  * （Outboxの1イベント、StorageCleanupの1タスク）が止まり続ける。
  * QStashへのfetch（processor.ts）と同じ10秒にそろえ、10件のバッチでも外部I/Oの
- * 合計が回収の閾値（2分）を超えないようにしている。
+ * 合計がOutboxの回収の閾値（2分）を超えないようにしている。
+ * StorageCleanupの回収の閾値は、この値から算出する（storageCleanupWorkerService.ts）。
  */
-const B2_REQUEST_TIMEOUT_MS = 10_000;
+export const B2_REQUEST_TIMEOUT_MS = 10_000;
 
 export const deleteB2Object = async (storageKey: string): Promise<void> => {
   const command = new DeleteObjectCommand({
