@@ -1,4 +1,4 @@
-import { PrismaClient, type StorageCleanupTask } from "@repo/db";
+import { PrismaClient, Prisma, type StorageCleanupTask } from "@repo/db";
 import { B2_REQUEST_TIMEOUT_MS, deleteB2Object } from "./lib/b2";
 import { logger } from "./utils/logger";
 import { STORAGE_CLEANUP_MAX_RETRIES } from "./config";
@@ -19,6 +19,48 @@ const MAX_DELAY_MS = 10 * 60 * 1000; // 上限: 10分
 type ClaimedStorageCleanupTask = StorageCleanupTask & {
   previousStatus: StorageCleanupTask["status"];
 };
+
+/**
+ * claim時のlockedAtを所有権トークンとして状態を更新する。
+ * 再claimまたは再登録後なら条件に一致せず、古いWorkerは状態を変更できない。
+ */
+async function updateClaimedTask(
+  prisma: PrismaClient,
+  task: StorageCleanupTask,
+  data: Prisma.StorageCleanupTaskUpdateManyMutationInput,
+  operation: "resolve" | "retry" | "fail",
+): Promise<boolean> {
+  if (!task.lockedAt) {
+    logger.warn("storage_cleanup_state_update_skipped", {
+      storage_cleanup_task_id: task.id,
+      reason: task.reason,
+      operation,
+      cause: "missing_lock_token",
+    });
+    return false;
+  }
+
+  const result = await prisma.storageCleanupTask.updateMany({
+    where: {
+      id: task.id,
+      status: "processing",
+      lockedAt: task.lockedAt,
+    },
+    data,
+  });
+
+  if (result.count === 0) {
+    logger.warn("storage_cleanup_state_update_skipped", {
+      storage_cleanup_task_id: task.id,
+      reason: task.reason,
+      operation,
+      cause: "ownership_lost",
+    });
+    return false;
+  }
+
+  return true;
+}
 
 /**
  * StorageCleanupTaskの原子的claim。
@@ -115,16 +157,19 @@ export async function processStorageCleanupTask(
     const exceededMaxRetries = nextRetryCount >= STORAGE_CLEANUP_MAX_RETRIES;
 
     if (exceededMaxRetries) {
-      await prisma.storageCleanupTask.update({
-        where: { id: task.id },
-        data: {
+      const updated = await updateClaimedTask(
+        prisma,
+        task,
+        {
           status: "failed",
           retryCount: { increment: 1 },
           lastError: errorMessage,
           lastAttemptAt: new Date(),
           lockedAt: null,
         },
-      });
+        "fail",
+      );
+      if (!updated) return;
 
       logger.error("storage_cleanup_failed_max_retries", {
         storage_cleanup_task_id: task.id,
@@ -154,9 +199,10 @@ export async function processStorageCleanupTask(
       const jitter = Math.random() * 1000;
       const nextRetryAt = new Date(Date.now() + baseDelay + jitter);
 
-      await prisma.storageCleanupTask.update({
-        where: { id: task.id },
-        data: {
+      const updated = await updateClaimedTask(
+        prisma,
+        task,
+        {
           status: "pending",
           retryCount: { increment: 1 },
           lastError: errorMessage,
@@ -164,7 +210,9 @@ export async function processStorageCleanupTask(
           nextRetryAt,
           lockedAt: null,
         },
-      });
+        "retry",
+      );
+      if (!updated) return;
 
       logger.warn("storage_cleanup_retry_scheduled", {
         storage_cleanup_task_id: task.id,
@@ -178,15 +226,18 @@ export async function processStorageCleanupTask(
   }
 
   try {
-    await prisma.storageCleanupTask.update({
-      where: { id: task.id },
-      data: {
+    const updated = await updateClaimedTask(
+      prisma,
+      task,
+      {
         status: "resolved",
         resolvedAt: new Date(),
         lastAttemptAt: new Date(),
         lockedAt: null,
       },
-    });
+      "resolve",
+    );
+    if (!updated) return;
   } catch (error) {
     logger.error("storage_cleanup_resolve_update_failed", {
       storage_cleanup_task_id: task.id,

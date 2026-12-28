@@ -1774,7 +1774,10 @@ Workerの停止やDB更新の失敗で`processing`のまま残ったタスクは
 - B2の`DeleteObject`は存在しないキーでも成功するため、再実行しても安全である
 - B2削除の成功後にDB更新が失敗した場合は、B2削除の失敗とは区別し、`retryCount`を増やさずに`storage_cleanup_resolve_update_failed`を出す。タスクは`processing`のまま残り、期限後に回収される
 - 1件で例外が起きても、claim済みの後続タスクは処理を続ける。バッチの終了後に例外をまとめて送出し、Sentry Cron Monitorに失敗として記録する
-- claimの後の状態更新は、`lockedAt`の一致を条件にしていない。期限を超えて停止していた古いインスタンスが再開した場合は、回収後の状態を上書きしうる
+- claim後の状態更新（`resolved` / `pending` / `failed`）は、`id`・`status = 'processing'`・claim時の`lockedAt`の一致を条件にする。再claimまたは同じ`storageKey`の再登録によって状態・ロックトークンが変わっていた場合、古いWorkerの更新は0件となり、`storage_cleanup_state_update_skipped`を警告ログに出して状態を変更しない。`failed`のSentry通知も、状態更新に成功した場合だけ行う
+- 処理中に再登録されて`pending`に戻った行は`lockedAt`が残るため、その時刻から130秒を過ぎた後の定期実行で再claimされる
+
+**Taskの発生源**
 
 **Taskの発生源**
 
