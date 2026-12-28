@@ -1789,6 +1789,7 @@ npx tsx apps/web/scripts/storageCleanup.ts --dry-run
 | `storage_cleanup_stale_processing_reclaimed` | 残っていたタスクを回収した。直前のログとSentryで、残った原因（Workerの停止・DB更新の失敗）を確認する。同じ`storage_cleanup_task_id`が繰り返し出る場合は、そのタスクの処理中にプロセスが停止している可能性がある |
 | `storage_cleanup_resolve_update_failed` | B2削除は成功したが、`resolved`への更新に失敗した。DBへの接続を確認する。タスクは期限後に回収され、再実行される（B2削除は存在しないキーでも成功する） |
 | `storage_cleanup_task_processing_error` | タスクの処理が例外で終わった（後続のタスクは処理を続ける）。`error`の内容を確認する。`resolved`への更新失敗では、上のログと両方が出る |
+| `storage_cleanup_state_update_skipped` | 状態更新時にclaim時の所有権を確認できなかった。`cause=ownership_lost`は再claimまたは再登録後に古いWorkerが更新しようとしたことを示す。`cause=missing_lock_token`はclaim情報に`lockedAt`がないことを示す。いずれも古いWorkerによる状態更新は行われないため、現在のDB状態を確認する |
 
 回収されない場合は、次を確認する。
 
