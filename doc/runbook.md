@@ -1788,8 +1788,9 @@ npx tsx apps/web/scripts/storageCleanup.ts --dry-run
 |---|---|
 | `storage_cleanup_stale_processing_reclaimed` | 残っていたタスクを回収した。直前のログとSentryで、残った原因（Workerの停止・DB更新の失敗）を確認する。同じ`storage_cleanup_task_id`が繰り返し出る場合は、そのタスクの処理中にプロセスが停止している可能性がある |
 | `storage_cleanup_resolve_update_failed` | B2削除は成功したが、`resolved`への更新に失敗した。DBへの接続を確認する。タスクは期限後に回収され、再実行される（B2削除は存在しないキーでも成功する） |
-| `storage_cleanup_task_processing_error` | タスクの処理が例外で終わった（後続のタスクは処理を続ける）。`error`の内容を確認する。`resolved`への更新失敗では、上のログと両方が出る |
+| `storage_cleanup_task_processing_error` | タスクの処理が例外で終わった（後続のタスクは処理を続ける）。`error`の内容を確認する。`resolved`への更新失敗では、上のログと両方が出る。削除前のImage確認に失敗した場合もこのログになる。B2削除はしておらず、`retryCount`は増えない。ロック期限後に再claimされる |
 | `storage_cleanup_state_update_skipped` | 状態更新時にclaim時の所有権を確認できなかった。`cause=ownership_lost`は再claimまたは再登録後に古いWorkerが更新しようとしたことを示す。`cause=missing_lock_token`はclaim情報に`lockedAt`がないことを示す。いずれも古いWorkerによる状態更新は行われないため、現在のDB状態を確認する |
+| `storage_cleanup_skipped_image_exists` | Imageが参照している`storageKey`がタスクに登録されていた。B2削除はせず`resolved`にしたため、復旧作業は不要。繰り返し出る場合は、`image_id`のImageの作成時刻とタスクの`createdAt`・`lastError`から、登録された経緯を調べる |
 
 回収されない場合は、次を確認する。
 
@@ -1815,8 +1816,11 @@ npx tsx apps/web/scripts/storageCleanup.ts --dry-run
 # Step 3: 手動回収実行
 npx tsx apps/web/scripts/storageCleanup.ts --run
 
-# Step 4: 結果確認（resolved・failed・update-failed・record-failedの件数をコンソール出力で確認）
-# update-failedは、B2削除は成功したがDB更新に失敗したタスク（終了コード1）。
+# Step 4: 結果確認（resolved・failed・update-failed・record-failed・skipped・check-failedの件数をコンソール出力で確認）
+# skippedは、Imageが参照しているため削除せずresolvedにしたタスク
+# check-failedは、Imageの確認に失敗したため削除も変更もしなかったタスク（終了コード1）。
+# DBの接続を確認してから再実行する
+# update-failedは、DB更新に失敗したタスク（終了コード1）。B2削除の有無はログの文言で確認する。
 # retryCountは増えずpendingのまま残るため、DBの接続を確認してから再実行する
 # record-failedは、B2削除に失敗し、その記録（retryCount・lastError）の更新にも失敗したタスク
 # （終了コード1。failedの件数にも含まれる）。DBの接続を確認してから再実行する

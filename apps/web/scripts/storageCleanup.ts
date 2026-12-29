@@ -9,6 +9,8 @@
  * --dry-run: pendingとprocessingのタスクを一覧表示するだけ。B2への破壊的操作は一切行わない。
  *            processingは、lockedAtと経過時間も表示する。
  * --run    : pendingタスクを取得し、実際にdeleteB2Objectを再試行する。
+ *            同じstorageKeyを参照するImageがあるタスクは、削除せずにresolvedにする。
+ *            Imageの確認に失敗したタスクは、削除せず、変更しない。
  *
  * --runの取得条件は status="pending" のみ（nextRetryAtはWorker側のバックオフ制御用の
  * フィールドであり、この手動スクリプトでは条件に使わない）。
@@ -134,8 +136,51 @@ async function runCleanup(): Promise<void> {
   let failedCount = 0;
   let updateFailedCount = 0;
   let recordFailedCount = 0;
+  let skippedCount = 0;
+  let checkFailedCount = 0;
 
   for (const task of tasks) {
+    // 参照中のオブジェクトを消さないように、削除の前にImageの有無を確認する
+    let image: { id: string } | null;
+    try {
+      image = await prisma.image.findUnique({
+        where: { storageKey: task.storageKey },
+        select: { id: true },
+      });
+    } catch (error) {
+      const errorMessage = error instanceof Error ? error.message : String(error);
+      checkFailedCount++;
+      console.error(
+        `[check-failed] ${task.storageKey} (id=${task.id}): Imageの確認に失敗したため削除しない: ${errorMessage}`,
+      );
+      continue;
+    }
+
+    if (image) {
+      try {
+        await prisma.storageCleanupTask.update({
+          where: { id: task.id },
+          data: {
+            status: "resolved",
+            resolvedAt: new Date(),
+            lastAttemptAt: new Date(),
+            lockedAt: null,
+          },
+        });
+        skippedCount++;
+        console.warn(
+          `[skipped]  ${task.storageKey} (id=${task.id}): Imageが参照しているため削除しない (imageId=${image.id})`,
+        );
+      } catch (error) {
+        const errorMessage = error instanceof Error ? error.message : String(error);
+        updateFailedCount++;
+        console.error(
+          `[update-failed] ${task.storageKey} (id=${task.id}): Imageがあるため削除していない。DB更新に失敗: ${errorMessage}`,
+        );
+      }
+      continue;
+    }
+
     // B2削除の失敗と、削除後のDB更新の失敗は分けて扱う
     try {
       await deleteB2Object(task.storageKey);
@@ -189,11 +234,11 @@ async function runCleanup(): Promise<void> {
 
   console.log("========================================");
   console.log(
-    `完了: resolved=${resolvedCount}, failed=${failedCount}, update-failed=${updateFailedCount}, record-failed=${recordFailedCount}`,
+    `完了: resolved=${resolvedCount}, failed=${failedCount}, update-failed=${updateFailedCount}, record-failed=${recordFailedCount}, skipped=${skippedCount}, check-failed=${checkFailedCount}`,
   );
   console.log("========================================");
 
-  if (updateFailedCount > 0 || recordFailedCount > 0) {
+  if (updateFailedCount > 0 || recordFailedCount > 0 || checkFailedCount > 0) {
     process.exitCode = 1;
   }
 }
