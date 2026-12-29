@@ -141,6 +141,12 @@ export async function claimStorageCleanupTasks(
  *   （failed = 自動リトライ上限に達し、Workerの自動処理対象から外れた状態。
  *    以降は手動調査・手動再実行の対象になる）。
  *
+ * B2を削除する前に、同じstorageKeyを参照するImageがないことを確認する。
+ *   - Imageがある: 削除せずにresolvedにし、警告ログを出す。
+ *   - 確認に失敗: 削除せずに例外を投げる（retryCountを増やさず、processingのまま残す。
+ *     ロック期限を過ぎると再claimされる）。
+ * 確認からB2削除までの間に作成されるImageは防げない。
+ *
  * B2削除に成功した後のDB更新の失敗は、削除の失敗とは扱わない
  * （retryCountを増やさず、processingのまま残して例外を投げる。
  *  ロック期限を過ぎると再claimされる）。
@@ -149,6 +155,33 @@ export async function processStorageCleanupTask(
   prisma: PrismaClient,
   task: StorageCleanupTask,
 ): Promise<void> {
+  // B2削除のtryの外で確認する（確認の失敗を、削除の失敗として数えないため）
+  const image = await prisma.image.findUnique({
+    where: { storageKey: task.storageKey },
+    select: { id: true },
+  });
+  if (image) {
+    const updated = await updateClaimedTask(
+      prisma,
+      task,
+      {
+        status: "resolved",
+        resolvedAt: new Date(),
+        lastAttemptAt: new Date(),
+        lockedAt: null,
+      },
+      "resolve",
+    );
+    if (!updated) return;
+
+    logger.warn("storage_cleanup_skipped_image_exists", {
+      storage_cleanup_task_id: task.id,
+      reason: task.reason,
+      image_id: image.id,
+    });
+    return;
+  }
+
   try {
     await deleteB2Object(task.storageKey);
   } catch (error) {

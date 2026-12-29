@@ -1756,6 +1756,10 @@ StorageCleanupTask (status=pending かつ nextRetryAt<=now、または status=pr
 ↓ claim（$queryRawによるUPDATE ... FOR UPDATE SKIP LOCKED）
 status=processing
 ↓
+同じstorageKeyのImageを確認
+├─ Imageあり → B2削除せず status=resolved
+├─ 確認に失敗 → B2削除せず processing のまま（ロック期限後に再claim）
+└─ Imageなし ↓
 B2 DeleteObject再試行
 ├─ 成功 → status=resolved
 └─ 失敗
@@ -1777,7 +1781,16 @@ Workerの停止やDB更新の失敗で`processing`のまま残ったタスクは
 - claim後の状態更新（`resolved` / `pending` / `failed`）は、`id`・`status = 'processing'`・claim時の`lockedAt`の一致を条件にする。再claimまたは同じ`storageKey`の再登録によって状態・ロックトークンが変わっていた場合、古いWorkerの更新は0件となり、`storage_cleanup_state_update_skipped`を警告ログに出して状態を変更しない。`failed`のSentry通知も、状態更新に成功した場合だけ行う
 - 処理中に再登録されて`pending`に戻った行は`lockedAt`が残るため、その時刻から130秒を過ぎた後の定期実行で再claimされる
 
-**Taskの発生源**
+**削除前のImage存在確認**
+
+- Imageがある場合は、B2削除せずに`resolved`にする。通常の回収と区別するため、警告ログ`storage_cleanup_skipped_image_exists`を出す。Sentryには通知しない
+- 確認に失敗した場合は、B2削除しない。Workerは`retryCount`を増やさず`processing`のまま残し、ロック期限後に再claimする
+
+**残る制約**
+
+この確認は排他制御ではないため、次の2つは防げない。
+- 存在確認からB2削除までの間にImageが作成された場合、そのImageが参照するオブジェクトを削除する
+- 削除が完了した後に同じ`storageKey`が再送された場合、実体のないImageが作成される
 
 **Taskの発生源**
 
@@ -1794,7 +1807,7 @@ Workerの停止やDB更新の失敗で`processing`のまま残ったタスクは
 `b2_delete_failed`は削除した。現在`StorageCleanupTask`は
 `image_create_failed`のみを扱う。
 
-`registerStorageCleanupTask()`を通じてこのテーブルへUPSERTされる。回収アクション自体は「Imageが存在しないstorageKeyをB2から削除する」処理である。
+`registerStorageCleanupTask()`を通じてこのテーブルへUPSERTされる。回収アクションは「Imageが存在しないstorageKeyをB2から削除する」処理である。登録後にImageが作成されている場合があるため（同じ`storageKey`の再送、DBのコミットは成功したがエラーが返った場合など）、Workerと`storageCleanup.ts --run`は、削除の直前に`Image.storageKey`を確認する。
 
 **image_create_failedの対象外となるケース（storageKey重複エラー）**: 
 `POST /api/images`のImage DB作成失敗のうち、
@@ -1817,7 +1830,7 @@ Sentryは監視・調査用途に限定し、GCの一次データソースとし
 
 **手動運用スクリプト**
 
-Worker統合前の暫定運用として、`apps/web/scripts/storageCleanup.ts`（`--dry-run` / `--run`）を用意している。Worker稼働後、`--run`は緊急時専用（Worker停止が前提）。`--dry-run`は`pending`と`processing`を、`lockedAt`と経過秒数を付けて表示する。`--run`の対象は`pending`のみ。詳細な運用手順はrunbook.md「StorageCleanupTask 手動運用」を参照。
+Worker統合前の暫定運用として、`apps/web/scripts/storageCleanup.ts`（`--dry-run` / `--run`）を用意している。Worker稼働後、`--run`は緊急時専用（Worker停止が前提）。`--dry-run`は`pending`と`processing`を、`lockedAt`と経過秒数を付けて表示する。`--run`の対象は`pending`のみ。詳細な運用手順はrunbook.md「StorageCleanupTask 手動運用」を参照。`--run`もWorkerと同じく削除前にImageを確認し、Imageがあるタスクは削除せず`resolved`にする。確認に失敗したタスクは削除せず、変更しない。
 
 ---
 

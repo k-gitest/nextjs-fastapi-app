@@ -47,6 +47,33 @@ async function createTask(options: {
 const findTask = (id: string) =>
   prisma.storageCleanupTask.findUniqueOrThrow({ where: { id } });
 
+const TEST_AUTH0_ID = "test-storage-cleanup-user";
+
+// taskと同じstorageKeyを参照するImageを作る
+async function createImage(storageKey: string) {
+  const user = await prisma.user.upsert({
+    where: { auth0Id: TEST_AUTH0_ID },
+    create: {
+      auth0Id: TEST_AUTH0_ID,
+      email: `${TEST_AUTH0_ID}@example.com`,
+    },
+    update: {},
+  });
+  return prisma.image.create({
+    data: {
+      storageKey,
+      originalFileName: "test.png",
+      mimeType: "image/png",
+      fileSize: 1,
+      userId: user.id,
+    },
+  });
+}
+
+// ImageはUserの削除に伴って削除される
+const deleteTestUser = () =>
+  prisma.user.deleteMany({ where: { auth0Id: TEST_AUTH0_ID } });
+
 const deleteTestTasks = () =>
   prisma.storageCleanupTask.deleteMany({
     where: { storageKey: { startsWith: KEY_PREFIX } },
@@ -57,6 +84,7 @@ describe("storageCleanupWorkerService 統合テスト（実DB使用）", () => {
     vi.mocked(deleteB2Object).mockReset().mockResolvedValue(undefined);
     vi.mocked(Sentry.captureMessage).mockClear();
     await deleteTestTasks();
+    await deleteTestUser();
 
     // claimは全行が対象のため、テスト以外の未完了タスクがあるDBでは実行しない
     // （B2を呼ばないまま、実データがresolvedになるのを防ぐ）
@@ -73,6 +101,7 @@ describe("storageCleanupWorkerService 統合テスト（実DB使用）", () => {
   afterEach(async () => {
     vi.restoreAllMocks();
     await deleteTestTasks();
+    await deleteTestUser();
   });
 
   it("期限切れのprocessingを再claimして完了し、retryCountを増やさずwarnを出す", async () => {
@@ -282,5 +311,86 @@ describe("storageCleanupWorkerService 統合テスト（実DB使用）", () => {
     expect(updated.status).toBe("processing");
     expect(updated.retryCount).toBe(0);
     expect((await findTask(next.id)).status).toBe("resolved");
+  }, 15_000);
+
+  it("Imageが参照するstorageKeyは削除せず、resolvedにしてwarnを出す", async () => {
+    const warn = vi.spyOn(logger, "warn");
+    const task = await createTask({ name: "referenced", status: "pending" });
+    const image = await createImage(task.storageKey);
+
+    await runStorageCleanupOnce(prisma);
+
+    expect(deleteB2Object).not.toHaveBeenCalled();
+    const updated = await findTask(task.id);
+    expect(updated.status).toBe("resolved");
+    expect(updated.retryCount).toBe(0);
+    expect(updated.lockedAt).toBeNull();
+    expect(warn).toHaveBeenCalledWith(
+      "storage_cleanup_skipped_image_exists",
+      expect.objectContaining({
+        storage_cleanup_task_id: task.id,
+        image_id: image.id,
+      }),
+    );
+  }, 15_000);
+
+  it("Imageの確認に失敗したら削除せず、processingのまま後続を処理する", async () => {
+    const broken = await createTask({
+      name: "check-broken",
+      status: "pending",
+    });
+    const next = await createTask({ name: "check-next", status: "pending" });
+    const failing = prisma.$extends({
+      query: {
+        image: {
+          async findUnique({ args, query }) {
+            if (args.where.storageKey === broken.storageKey) {
+              throw new Error("db down");
+            }
+            return query(args);
+          },
+        },
+      },
+    }) as unknown as PrismaClient;
+
+    await expect(runStorageCleanupOnce(failing)).rejects.toThrow(broken.id);
+
+    expect(deleteB2Object).toHaveBeenCalledTimes(1);
+    expect(deleteB2Object).toHaveBeenCalledWith(next.storageKey);
+    const updated = await findTask(broken.id);
+    expect(updated.status).toBe("processing");
+    expect(updated.retryCount).toBe(0);
+    expect((await findTask(next.id)).status).toBe("resolved");
+  }, 15_000);
+
+  it("Imageがあっても、確認中に再登録された行は上書きしない", async () => {
+    const warn = vi.spyOn(logger, "warn");
+    const task = await createTask({
+      name: "referenced-reregistered",
+      status: "pending",
+    });
+    await createImage(task.storageKey);
+    const reregistering = prisma.$extends({
+      query: {
+        image: {
+          async findUnique({ args, query }) {
+            await prisma.storageCleanupTask.update({
+              where: { id: task.id },
+              data: { status: "pending" },
+            });
+            return query(args);
+          },
+        },
+      },
+    }) as unknown as PrismaClient;
+
+    await runStorageCleanupOnce(reregistering);
+
+    expect(deleteB2Object).not.toHaveBeenCalled();
+    expect((await findTask(task.id)).status).toBe("pending");
+    expect(warn).not.toHaveBeenCalledWith(
+      "storage_cleanup_skipped_image_exists",
+      expect.anything(),
+    );
   }, 15_000);
 });
