@@ -6,7 +6,9 @@
 #   （指定すると、その ecosystem の設定が Version updates にのみ適用され、Security updates に効かなくなる）
 # - Version updates は有効にしない（open-pull-requests-limit: 0）。この上限は Security updates の PR には影響しない
 # - commit-message.prefix は Security updates の PR にも適用される。
-#   Conventional Commits 形式（chore(deps): ...）にして、commit-message ジョブを通す
+#   Conventional Commits 形式にして、commit-message ジョブを通す
+# - include: "scope" により、依存の種類に応じて chore(deps): ... または
+#   chore(deps-dev): ...（開発依存の更新）になる
 
 version: 2
 updates:
