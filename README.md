@@ -563,9 +563,9 @@ Album操作が互いに独立し、Todo保存トランザクションの責務�
 Commit後の外部I/O失敗（例: B2の`DeleteObject`失敗）は、DB上は既に削除済みという
 正の状態が確定している。ここでDB側を巻き戻すと「DBには存在しないがB2には残っている」
 状態と「DBには存在するがB2からは消えている」状態のどちらつかずの不整合を新たに
-作り出しかねない。そのため、外部I/O失敗は記録のみに留め、実体の掃除（孤立オブジェクトの
-回収）はGC等の別プロセスに委譲する（B2のLifecycle Ruleに委譲する設計とも一致する。
-「画像添付」セクション参照）。
+作り出しかねない。そのため、外部I/Oの失敗ではDBを巻き戻さず、再試行や回収は別の仕組みに
+委譲する。なお、B2のLifecycle Ruleが担うのは、`DeleteObject`でHidden化されたファイルの
+物理削除のみであり、削除に失敗したファイルは対象にならない（「画像添付」セクション参照）。
 
 ---
 
@@ -1355,25 +1355,22 @@ Transaction + External I/O Patternに従う。外部I/O失敗はDBのロール�
 
 ### Presigned Upload の特性（孤立オブジェクトについて）
 
-Presigned URL 方式では「B2へのアップロード」と「Todo保存」が別トランザクションになる。
+Presigned URL 方式では「B2へのPUT」と「Image作成（`POST /api/images`）」が別の処理になる。
+そのため、B2にだけファイルが残る「孤立オブジェクト」が発生しうる。
 
-そのため、以下のようなケースでは B2 側にのみファイルが残る「孤立オブジェクト」が発生しうる。
+| 発生ケース | `StorageCleanupTask`への登録 | 回収 |
+| --- | --- | --- |
+| `POST /api/images`のImage DB作成が失敗する（storageKeyの重複を除く） | する（`image_create_failed`） | WorkerがGCとして回収する |
+| B2へのPUT後、`POST /api/images`がサーバーに届かない（ブラウザを閉じる・キャンセル・通信切断など） | しない | 自動では回収されない |
 
-- アップロード後、保存前にブラウザを閉じる
-- 保存前にユーザーがキャンセルする
-- 通信切断・タイムアウト
+後者は、アプリケーションが検知する契機を持たないため、`StorageCleanupTask`に記録されない。
+また、現行のB2 Lifecycle Rule（`days_from_hiding_to_deleting`）が削除するのはHidden化された
+ファイルのみであるため、Hiddenになっていない孤立オブジェクトは残り続ける。
+回収する仕組みと手順は、現時点では整備していない。
+B2全件走査は採用しないため（「B2全件走査を採用しない理由」参照）、対応する場合は別の検知方法を設計する。
 
-この経路で発生する孤立オブジェクトは、B2 PUT成功後にImage DB作成が失敗するケース
-（`image_create_failed`として登録されるケース）と同じ性質の問題であり、`StorageCleanupTask`によるGCの対象となる
- （詳細は「ADR: storageKey命名規則の変更とGC基盤の導入」「GC（孤立B2 オブジェクトの検知・回収）」セクション参照）。
-
-ただし、Presigned Upload起因の孤立（ブラウザを閉じる・キャンセル・通信切断）は、
-アプリケーションが検知できるタイミングを持たない（POST /api/imagesへのリクエスト
-自体が発生しないため）。そのため`registerStorageCleanupTask()`は呼ばれず、
-`StorageCleanupTask`テーブルには記録されない。この種の孤立は、GCの正規経路
-（StorageCleanupTask起点）ではなく、B2側のLifecycle Ruleによる期限切れ削除、
-または運用上の手動確認に委ねる（B2全件走査は「B2全件走査を採用しない理由」の
-判断と同様、採用しない）。
+なお、`POST /api/images`が成功した後にTodo保存を行わなかった場合は、孤立オブジェクトではない。
+Imageは未所属の画像としてDBに残る。
 
 ### useImageUpload の責務
 
@@ -2844,8 +2841,8 @@ PRへの対応手順は `doc/runbook.md`「29. Dependabot Security updatesのPR�
 | Version updates | 有効にしない。各ecosystemに `open-pull-requests-limit: 0` を設定している（Security updatesのPRには影響しない）。PR量を見て、必要になれば再検討する |
 | 対象 | npm（ルートのworkspace）、uv（`apps/api`）。依存グラフ上では、`uv.lock` は `pip` として表示される |
 | PR先 | Security updatesのPRは、デフォルトブランチ（`main`）にのみ作成される |
-| PRのタイトル・コミットメッセージ | `commit-message.prefix: "chore"` と `include: "scope"` で `chore(deps): ...` 形式にする。`pr-check.yml` のコミットメッセージ検査（Conventional Commits）に通すため |
- 
+| PRのタイトル・コミットメッセージ | `commit-message.prefix: "chore"` と `include: "scope"` で `chore(deps): ...` 形式（開発依存の更新は `chore(deps-dev): ...`）にする。`pr-check.yml` のコミットメッセージ検査（Conventional Commits）に通すため |
+
 ### 設計判断
  
 - **`target-branch` は指定しない。** 指定すると、そのecosystemの設定がVersion updatesにのみ適用され、Security updatesには適用されない（`commit-message` も効かなくなる）。Security updatesを `staging` に向けることはできない

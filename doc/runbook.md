@@ -2689,7 +2689,7 @@ gitleaks git --redact --no-banner --log-opts="--all" .
  
 1. PRの内容を確認する
    - PRの説明が、脆弱性の修正（Dependabot alert）に基づく更新であること。意図しないVersion updatesのPRではないこと
-   - タイトルが `chore(deps): ...` 形式であること
+   - タイトルが `chore(deps): ...` または `chore(deps-dev): ...`（開発依存の更新）形式であること
    - PR先が `main` であること
 2. CIの結果を確認する（29.3 を参照）
 3. 依存の更新内容（バージョン、変更されるファイル）を確認し、必要に応じて影響を判断する
