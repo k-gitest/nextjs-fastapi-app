@@ -8,3 +8,9 @@ export const TODO_QUERY_KEY = ["todos"] as const;
 
 export const todoQueryKey = (filters: TodoListFilters) =>
   [...TODO_QUERY_KEY, filters] as const;
+
+// セマンティック検索は一覧とデータ形状が異なるため、別のルートキーにする。
+export const TODO_SEARCH_QUERY_KEY = ["todoSearch"] as const;
+
+export const todoSearchQueryKey = (query: string, topK: number, minScore: number) =>
+  [...TODO_SEARCH_QUERY_KEY, query, topK, minScore] as const;
