@@ -3,8 +3,12 @@ import { renderHook, waitFor } from "@testing-library/react";
 import { http, HttpResponse } from "msw";
 import { server } from "@tests/mocks/server";
 import { useTodoSearch } from "@/features/todos/hooks/useTodoSearch";
-import { queryClientWrapper } from "@tests/test-utils/vitest-util";
+import {
+  queryClientWrapper,
+  createQueryClientWrapper,
+} from "@tests/test-utils/vitest-util";
 import type { SimilarTodosResponse } from "@/features/todos/types";
+import { TODO_SEARCH_QUERY_KEY } from "@/features/todos/lib/queryKeys";
 
 const mockSearchResponse: SimilarTodosResponse = {
   results: [
@@ -183,7 +187,10 @@ describe("useTodoSearch", () => {
     it("APIがエラーレスポンスの場合、detailメッセージでエラーをthrowする", async () => {
       server.use(
         http.get("*/api/todos/search", () =>
-          HttpResponse.json({ detail: "検索クエリが不正です" }, { status: 400 }),
+          HttpResponse.json(
+            { detail: "検索クエリが不正です" },
+            { status: 400 },
+          ),
         ),
       );
 
@@ -254,5 +261,36 @@ describe("useTodoSearch", () => {
 
       expect(callCount).toBe(1);
     });
+  });
+});
+
+describe("useTodoSearch: placeholder", () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it("キャッシュから破棄された検索の結果は引き継がない", async () => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(
+      async () =>
+        new Response(
+          JSON.stringify({ results: [], count: 0, query: "テスト" }),
+        ),
+    );
+    const { Wrapper, queryClient } = createQueryClientWrapper();
+    const { result, rerender } = renderHook(
+      ({ query }) => useTodoSearch(query),
+      {
+        wrapper: Wrapper,
+        initialProps: { query: "テスト" },
+      },
+    );
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+
+    rerender({ query: "" });
+    queryClient.removeQueries({
+      queryKey: TODO_SEARCH_QUERY_KEY,
+      type: "inactive",
+    });
+    rerender({ query: "テスト" });
+
+    expect(result.current.data).toBeUndefined();
   });
 });

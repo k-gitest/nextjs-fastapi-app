@@ -4,7 +4,12 @@ import { http, HttpResponse } from "msw";
 import { server } from "@tests/mocks/server";
 import { useTodo } from "@/features/todos/hooks/useTodo";
 import { useCreateTodo } from "@/features/todos/hooks/useCreateTodo";
-import { queryClientWrapper } from "@tests/test-utils/vitest-util";
+import { useTodoSearch } from "@/features/todos/hooks/useTodoSearch";
+import {
+  queryClientWrapper,
+  createQueryClientWrapper,
+} from "@tests/test-utils/vitest-util";
+import { todoSearchQueryKey } from "@/features/todos/lib/queryKeys";
 import type { Todo } from "@/features/todos/types";
 
 const mockTodos: Todo[] = [
@@ -148,5 +153,43 @@ describe("useCreateTodo", () => {
     await waitFor(() => {
       expect(result.current.todos).toHaveLength(2);
     });
+  });
+});
+
+describe("useCreateTodo: 検索キャッシュ", () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it("完了後に表示中の検索は再取得し、非表示の検索は無効化だけする", async () => {
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockImplementation(
+        async () =>
+          new Response(
+            JSON.stringify({ results: [], count: 0, query: "テスト" }),
+          ),
+      );
+    const searchCalls = () =>
+      fetchSpy.mock.calls.filter(([url]) =>
+        String(url).includes("/api/todos/search"),
+      ).length;
+    const { Wrapper, queryClient } = createQueryClientWrapper();
+    const inactiveKey = todoSearchQueryKey("非表示", 10, 0.5);
+    queryClient.setQueryData(inactiveKey, {
+      results: [],
+      count: 0,
+      query: "非表示",
+    });
+    const { result } = renderHook(
+      () => ({ search: useTodoSearch("テスト"), mutation: useCreateTodo() }),
+      { wrapper: Wrapper },
+    );
+    await waitFor(() => expect(result.current.search.isSuccess).toBe(true));
+
+    await act(async () => {
+      await result.current.mutation.mutateAsync({ todo_title: "新規" });
+    });
+
+    await waitFor(() => expect(searchCalls()).toBe(2));
+    expect(queryClient.getQueryState(inactiveKey)?.isInvalidated).toBe(true);
   });
 });
