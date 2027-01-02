@@ -2,6 +2,7 @@ import { useCallback } from 'react';
 import { useExclusiveModal, useUIStore } from '@/hooks/useExclusiveModal';
 import { useUpdateTodo } from '../hooks/useUpdateTodo';
 import { useDeleteTodo } from '../hooks/useDeleteTodo';
+import { useIsDeletingTodo } from '../hooks/useIsDeletingTodo';
 import type { TodoListFilters, TodoWithImageSummaries, SimilarTodoItem } from '../types';
 import { DEFAULT_TODO_FILTERS } from '../types';
 import { TodoEditModalContainer } from './TodoEditModalContainer';
@@ -24,7 +25,8 @@ export const TodoItemContainer = ({
   score,
 }: TodoItemContainerProps) => {
   const updateMutation = useUpdateTodo(filters);
-  const deleteMutation = useDeleteTodo(filters);
+  const deleteMutation = useDeleteTodo();
+  const isDeleting = useIsDeletingTodo(String(todo.id));
   const { isOpen, open, close } = useExclusiveModal();
 
   const isFullTodo = "todo_title" in todo;
@@ -51,9 +53,10 @@ export const TodoItemContainer = ({
     (state) => state.currentModalId !== null && !isOpen
   );
 
-  const isDisabled = isFullTodo
-    ? (updateMutation.isPending || deleteMutation.isPending || isLockedByOther)
-    : false;
+  // 削除中は、操作のない検索結果にも同じ表示をする。
+  const isDisabled =
+    isDeleting ||
+    (isFullTodo && (updateMutation.isPending || isLockedByOther));
 
   return (
     <>
@@ -66,6 +69,7 @@ export const TodoItemContainer = ({
         showActions={isFullTodo && !isSearchMode}
         onToggleComplete={handleToggleComplete}
         disabled={isDisabled}
+        isDeleting={isDeleting}
         onEdit={handleEdit}
         onDelete={handleDelete}
         isSearchMode={isSearchMode}

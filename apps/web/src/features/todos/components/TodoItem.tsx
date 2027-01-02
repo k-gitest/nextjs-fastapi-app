@@ -11,7 +11,13 @@ import { Badge } from "@/components/ui/badge";
 import { Progress } from "@/components/ui/progress";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
-import { MoreHorizontal, Pencil, Trash2, Sparkles } from "lucide-react";
+import {
+  MoreHorizontal,
+  Pencil,
+  Trash2,
+  Sparkles,
+  Loader2,
+} from "lucide-react";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -26,6 +32,7 @@ interface TodoItemProps {
   progress: number;
   updatedAt?: Date; // ✅ 検索結果には無い場合があるためオプショナルに
   disabled?: boolean;
+  isDeleting?: boolean;
   onToggleComplete?: () => void;
   onEdit?: () => void;
   onDelete?: () => void;
@@ -56,6 +63,7 @@ export const TodoItem = memo(
     progress,
     updatedAt,
     disabled = false,
+    isDeleting = false,
     onToggleComplete,
     onEdit,
     onDelete,
@@ -96,12 +104,25 @@ export const TodoItem = memo(
                 {Math.round(score * 100)}% Match
               </Badge>
             )}
+            {isDeleting && (
+              <span
+                role="status"
+                className="flex items-center gap-1 text-sm text-muted-foreground"
+              >
+                <Loader2 className="h-4 w-4 animate-spin" />
+                削除中…
+              </span>
+            )}
           </div>
           {/* ✅ アクション表示時のみメニュー（編集・削除）を出す */}
           {showActions && (
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
-                <Button variant="ghost" className="h-8 w-8 p-0">
+                <Button
+                  variant="ghost"
+                  className="h-8 w-8 p-0"
+                  disabled={disabled}
+                >
                   <span className="sr-only">Open menu</span>
                   <MoreHorizontal className="h-4 w-4" />
                 </Button>
