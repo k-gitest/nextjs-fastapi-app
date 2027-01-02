@@ -4,12 +4,14 @@ import userEvent from "@testing-library/user-event";
 import { TodoItemContainer } from "@/features/todos/components/TodoItemContainer";
 import { useUpdateTodo } from "@/features/todos/hooks/useUpdateTodo";
 import { useDeleteTodo } from "@/features/todos/hooks/useDeleteTodo";
+import { useIsDeletingTodo } from "@/features/todos/hooks/useIsDeletingTodo";
 import { useUIStore } from "@/hooks/useExclusiveModal";
 import type { TodoWithImageSummaries } from "@/features/todos/types";
 import type { SimilarTodoItem } from "@/features/todos/types";
 
 vi.mock("@/features/todos/hooks/useUpdateTodo");
 vi.mock("@/features/todos/hooks/useDeleteTodo");
+vi.mock("@/features/todos/hooks/useIsDeletingTodo");
 
 const mockUpdateMutateAsync = vi.fn();
 const mockDeleteMutateAsync = vi.fn();
@@ -44,8 +46,8 @@ describe("TodoItemContainer", () => {
     });
     (useDeleteTodo as ReturnType<typeof vi.fn>).mockReturnValue({
       mutateAsync: mockDeleteMutateAsync,
-      isPending: false,
     });
+    vi.mocked(useIsDeletingTodo).mockReturnValue(false);
   });
 
   afterEach(() => {
@@ -137,15 +139,23 @@ describe("TodoItemContainer", () => {
     expect(screen.getByRole("checkbox")).toBeDisabled();
   });
 
-  it("deleteMutation.isPendingがtrueのとき、チェックボックスがdisabledになること", () => {
-    (useDeleteTodo as ReturnType<typeof vi.fn>).mockReturnValue({
-      mutateAsync: mockDeleteMutateAsync,
-      isPending: true,
-    });
+  it("削除中のとき、「削除中…」を表示し、チェックボックスとメニューがdisabledになること", () => {
+    vi.mocked(useIsDeletingTodo).mockReturnValue(true);
 
     render(<TodoItemContainer todo={mockFullTodo} />);
 
+    expect(useIsDeletingTodo).toHaveBeenCalledWith(mockFullTodo.id);
+    expect(screen.getByRole("status")).toHaveTextContent("削除中…");
     expect(screen.getByRole("checkbox")).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Open menu" })).toBeDisabled();
+  });
+
+  it("検索結果の項目が削除中のときも、「削除中…」を表示すること", () => {
+    vi.mocked(useIsDeletingTodo).mockReturnValue(true);
+
+    render(<TodoItemContainer todo={mockSearchTodo} isSearchMode score={0.87} />);
+
+    expect(screen.getByRole("status")).toHaveTextContent("削除中…");
   });
 
   it("検索結果（SimilarTodoItem）の場合、titleフィールドが使われ、アクション（チェックボックス・メニュー）が表示されないこと", () => {
